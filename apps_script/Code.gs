@@ -27,5 +27,6 @@ function doPost(e) {
   sh.setFrozenRows(1);
   sh.getRange(1, 1, 1, HEADERS.length).setFontWeight('bold');
   sh.autoResizeColumns(1, 5);
-  return ContentService.createTextOutput('ok: ' + rows.length + ' rows');
+  ss.setActiveSheet(sh);
+  return ContentService.createTextOutput('ok: ' + rows.length + ' rows -> tab "Topics" in "' + ss.getName() + '" ' + ss.getUrl());
 }

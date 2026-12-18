@@ -181,7 +181,7 @@ async function cmdFetch(a, page) {
       method: 'POST', headers: { 'Content-Type': 'text/plain' },
       body: JSON.stringify({ token: process.env.SHEET_TOKEN || '', rows }),
     });
-    console.log('Google Sheet:', (await r.text()).slice(0, 200));
+    console.log('Google Sheet:', (await r.text()).slice(0, 500));
   }
 }
 
