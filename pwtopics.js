@@ -43,7 +43,7 @@ function parseArgs(argv) {
     console.error('Usage: node pwtopics.js login|fetch|mark [--csv file|url] [--apply] [--all] [--batch id] [--headed] [--debug]');
     process.exit(1);
   }
-  if (a.command === 'mark' && !a.csv) { console.error('mark needs --csv'); process.exit(1); }
+  if (a.command === 'mark' && !a.csv && !process.env.SHEET_WEBHOOK) { console.error('mark needs --csv file, or SHEET_WEBHOOK in .env to read the Google Sheet'); process.exit(1); }
   return a;
 }
 
@@ -188,6 +188,15 @@ async function cmdFetch(a, page) {
 // ---------- mark
 const YES = new Set(['true', 'yes', 'y', '1', 'x', '✓', '✔', 'done', 'covered']);
 async function readRows(src) {
+  if (!src) {   // read straight from the private Google Sheet via the Apps Script web app
+    const r = await fetch(process.env.SHEET_WEBHOOK, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ token: process.env.SHEET_TOKEN || '', action: 'read' }),
+    });
+    const txt = await r.text();
+    try { return JSON.parse(txt); }
+    catch { console.error('Sheet read failed: ' + txt.slice(0, 200) + '\n(Did you redeploy the Apps Script as a New version?)'); process.exit(1); }
+  }
   const text = /^https?:/i.test(src) ? await (await fetch(src)).text() : fs.readFileSync(src, 'utf8');
   return parseCsv(text);
 }

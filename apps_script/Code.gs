@@ -10,6 +10,18 @@ function doPost(e) {
   const d = JSON.parse(e.postData.contents);
   if (d.token !== TOKEN) return ContentService.createTextOutput('forbidden');
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // action "read": hand the Topics rows back to the script (sheet stays private, no publishing needed)
+  if (d.action === 'read') {
+    const rs = ss.getSheetByName('Topics');
+    const vals = rs ? rs.getDataRange().getValues().slice(1) : [];
+    const out = vals.filter(r => r[0] !== '').map(r => ({
+      BatchID: String(r[0]), Course: r[1], Week: r[2], Planned: String(r[3]), Topic: r[4],
+      Covered: r[5] === true ? 'TRUE' : ''
+    }));
+    return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+  }
+
   const sh = ss.getSheetByName('Topics') || ss.insertSheet('Topics');
 
   // remember ticks already given by faculties so a re-fetch doesn't wipe them
