@@ -3,10 +3,11 @@
  * pwtopics.js - fetch topics from the PW Skills teacher portal and mark them as covered.
  * No AI / no paid APIs. Runs on YOUR computer with YOUR login (from .env, never shared).
  *
- *   node pwtopics.js fetch                          # pending topics of all batches -> topics.csv (+ Google Sheet)
- *   node pwtopics.js mark --csv topics.csv          # DRY RUN
- *   node pwtopics.js mark --csv topics.csv --apply  # really tick on the portal
- * Flags: --headed  --debug  --batch 82  --all  --out file.csv
+ *   node pwtopics.js login            # optional: sign in by hand once (SSO / if auto-login fails)
+ *   node pwtopics.js fetch            # pending topics of all batches -> shared Google Sheet ("Topics" tab)
+ *   node pwtopics.js mark             # DRY RUN: shows what would be ticked (reads the sheet)
+ *   node pwtopics.js mark --apply     # really tick the topics on the portal
+ * Flags: --headed  --debug  --batch 82  --all
  */
 const fs = require('fs');
 const path = require('path');
@@ -30,47 +31,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- args
 function parseArgs(argv) {
-  const a = { command: argv[0], batch: [], out: 'topics.csv' };
+  const a = { command: argv[0], batch: [] };
   for (let i = 1; i < argv.length; i++) {
     const k = argv[i];
-    if (k === '--csv') a.csv = argv[++i];
-    else if (k === '--out') a.out = argv[++i];
-    else if (k === '--batch') a.batch.push(argv[++i]);
+    if (k === '--batch') a.batch.push(argv[++i]);
     else if (['--all', '--apply', '--headed', '--debug'].includes(k)) a[k.slice(2)] = true;
     else { console.error('Unknown option ' + k); process.exit(1); }
   }
   if (!['fetch', 'mark', 'login'].includes(a.command)) {
-    console.error('Usage: node pwtopics.js login|fetch|mark [--csv file|url] [--apply] [--all] [--batch id] [--headed] [--debug]');
+    console.error('Usage: node pwtopics.js login|fetch|mark [--apply] [--all] [--batch id] [--headed] [--debug]');
     process.exit(1);
   }
-  if (a.command === 'mark' && !a.csv && !process.env.SHEET_WEBHOOK) { console.error('mark needs --csv file, or SHEET_WEBHOOK in .env to read the Google Sheet'); process.exit(1); }
-  return a;
-}
-
-// ---------- tiny CSV
-function parseCsv(text) {
-  text = text.replace(/^\uFEFF/, '');
-  const rows = []; let row = [], f = '', q = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (q) {
-      if (c === '"' && text[i + 1] === '"') { f += '"'; i++; }
-      else if (c === '"') q = false;
-      else f += c;
-    } else if (c === '"') q = true;
-    else if (c === ',') { row.push(f); f = ''; }
-    else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++;
-      row.push(f); f = ''; if (row.some((x) => x !== '')) rows.push(row); row = [];
-    } else f += c;
+  if (a.command !== 'login' && !process.env.SHEET_WEBHOOK) {
+    console.error('Set SHEET_WEBHOOK (and SHEET_TOKEN) in .env - see README "Google Sheet setup".'); process.exit(1);
   }
-  if (f !== '' || row.length) { row.push(f); rows.push(row); }
-  const [head, ...body] = rows;
-  return body.map((r) => Object.fromEntries(head.map((h, i) => [h.trim(), (r[i] || '').trim()])));
-}
-function toCsv(rows, cols) {
-  const esc = (v) => { v = String(v ?? ''); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  return '\uFEFF' + [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\r\n') + '\r\n';
+  return a;
 }
 
 async function dump(page, name, on) {
@@ -174,38 +149,31 @@ async function cmdFetch(a, page) {
     }
     console.log(`  ${course}: ${count} pending topics`);
   }
-  fs.writeFileSync(a.out, toCsv(rows, COLS));
-  console.log(`Saved ${rows.length} topics -> ${a.out}`);
-  if (process.env.SHEET_WEBHOOK) {
-    const r = await fetch(process.env.SHEET_WEBHOOK, {
-      method: 'POST', headers: { 'Content-Type': 'text/plain' },
-      body: JSON.stringify({ token: process.env.SHEET_TOKEN || '', rows }),
-    });
-    console.log('Google Sheet:', (await r.text()).slice(0, 500));
-  }
+  const r = await fetch(process.env.SHEET_WEBHOOK, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ token: process.env.SHEET_TOKEN || '', rows }),
+  });
+  console.log(`Sent ${rows.length} topics to Google Sheet:`, (await r.text()).slice(0, 500));
 }
 
 // ---------- mark
 const YES = new Set(['true', 'yes', 'y', '1', 'x', '✓', '✔', 'done', 'covered']);
-async function readRows(src) {
-  if (!src) {   // read straight from the private Google Sheet via the Apps Script web app
-    const r = await fetch(process.env.SHEET_WEBHOOK, {
-      method: 'POST', headers: { 'Content-Type': 'text/plain' },
-      body: JSON.stringify({ token: process.env.SHEET_TOKEN || '', action: 'read' }),
-    });
-    const txt = await r.text();
-    try { return JSON.parse(txt); }
-    catch { console.error('Sheet read failed: ' + txt.slice(0, 200) + '\n(Did you redeploy the Apps Script as a New version?)'); process.exit(1); }
-  }
-  const text = /^https?:/i.test(src) ? await (await fetch(src)).text() : fs.readFileSync(src, 'utf8');
-  return parseCsv(text);
+async function readRows() {   // read straight from the private Google Sheet via the Apps Script web app
+  const r = await fetch(process.env.SHEET_WEBHOOK, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ token: process.env.SHEET_TOKEN || '', action: 'read' }),
+  });
+  const txt = await r.text();
+  try { return JSON.parse(txt); }
+  catch { console.error('Sheet read failed: ' + txt.slice(0, 200) + '\n(Wrong SHEET_TOKEN, or Apps Script not redeployed as a New version?)'); process.exit(1); }
 }
 async function cmdMark(a, page) {
-  const rows = (await readRows(a.csv)).filter((r) => YES.has(norm(r.Covered)));
-  if (!rows.length) { console.error('No rows with Covered ticked.'); process.exit(1); }
+  const all = await readRows();
+  const rows = all.filter((r) => YES.has(norm(r.Covered)));
+  if (!rows.length) { console.log(`No rows with Covered ticked in the sheet (${all.length} rows, nothing to do).`); return; }
   const byBatch = {};
   for (const r of rows) (byBatch[r.BatchID] ||= []).push(r);
-  const report = [];
+  const tally = {};
   for (const [id, items] of Object.entries(byBatch)) {
     const res = await openBatch(page, id, a.debug);
     const index = new Map();
@@ -232,11 +200,12 @@ async function cmdMark(a, page) {
         await sleep(400);
       }
       console.log(`  [${r.Week}] ${r.Topic.slice(0, 70)} -> ${status}`);
-      report.push({ ...r, Result: status });
+      const key = status.split(' (')[0].split(':')[0]; tally[key] = (tally[key] || 0) + 1;
     }
   }
-  fs.writeFileSync(path.join(__dirname, 'mark_report.csv'), toCsv(report, [...COLS, 'Result']));
-  console.log('\nReport -> mark_report.csv' + (a.apply ? '' : '   (dry run: nothing changed. Add --apply to mark.)'));
+  console.log(`\nSummary: ${rows.length} ticked row(s) processed, ${all.length - rows.length} row(s) not ticked (ignored).`);
+  console.log('  ' + Object.entries(tally).map(([k, v]) => `${k}: ${v}`).join(' | '));
+  if (!a.apply) console.log('Dry run: nothing changed on the portal. Add --apply to mark.');
 }
 
 // ---------- main
