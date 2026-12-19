@@ -4,7 +4,7 @@
  * No AI / no paid APIs. Runs on YOUR computer with YOUR login (from .env, never shared).
  *
  *   node pwtopics.js login            # optional: sign in by hand once (SSO / if auto-login fails)
- *   node pwtopics.js fetch            # pending topics of all batches -> shared Google Sheet ("Topics" tab)
+ *   node pwtopics.js fetch            # portal -> Google Sheet (one tab per course, history is kept, new topics appended)
  *   node pwtopics.js mark             # DRY RUN: shows what would be ticked (reads the sheet)
  *   node pwtopics.js mark --apply     # really tick the topics on the portal
  * Flags: --headed  --debug  --batch 82  --all
@@ -23,7 +23,7 @@ if (fs.existsSync(envFile)) {
   }
 }
 const BASE = (process.env.PW_BASE || 'https://skills.pwioi.club').replace(/\/+$/, '');
-const STATE = path.join(__dirname, 'state.json');   // saved login cookies - keep private
+const STATE = process.env.PW_STATE || path.join(__dirname, 'state.json');   // saved login cookies - keep private
 const DEBUG_DIR = path.join(__dirname, 'debug');
 const NAV = 45000;
 const norm = (s) => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -94,13 +94,15 @@ const scanBatch = () => {
     if (el.matches('[role=checkbox], input[type=checkbox]')) {
       let p = el.parentElement;
       while (p && !(p.innerText || '').trim()) p = p.parentElement;
-      let topic = ((p && p.innerText) || '').trim().split('\n')[0].trim();
+      const rowText = ((p && p.innerText) || '').trim();
+      const mm = /(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4}),?\s+(\d{1,2}):(\d{2})\s*([ap]m)/i.exec(rowText);
+      let topic = rowText.split('\n')[0].trim();
       topic = topic.replace(/\s*\d{1,2}\s+[A-Za-z]{3}\s+\d{4},?\s+\d{1,2}:\d{2}\s*[ap]m.*$/i, '').trim();
       const state = el.getAttribute('aria-checked') || el.getAttribute('data-state') || '';
       const checked = el.checked === true || state === 'true' || state === 'checked';
       const disabled = el.disabled === true || el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('data-disabled');
       el.setAttribute('data-pwidx', String(n));
-      out.push({ idx: n++, week, planned, topic, checked, disabled });
+      out.push({ idx: n++, week, planned, topic, checked, disabled, markedRaw: mm ? mm.slice(1).join(' ') : '' });
     }
   }
   const h1 = document.querySelector('h1');
@@ -123,67 +125,119 @@ async function batchIds(page) {
   return ids;
 }
 
-function plannedDate(txt) {
+const MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+const p2 = (n) => String(n).padStart(2, '0');
+// 'Planned: Friday, 18 Dec 2026 ...' -> '2026-12-18' (or '')
+function plannedIso(txt) {
   const m = /(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})/.exec(txt || '');
-  if (!m) return null;
-  const mon = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[2].toLowerCase());
-  return mon < 0 ? null : new Date(+m[3], mon, +m[1]);
+  const mon = m ? MONTHS.indexOf(m[2].toLowerCase()) : -1;
+  return mon < 0 ? '' : `${m[3]}-${p2(mon + 1)}-${p2(+m[1])}`;
 }
-const iso = (d) => d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '';
+// ['18','Dec','2026','1','16','pm'] (joined with spaces) -> '2026-12-18 13:16' (portal shows IST)
+function markedIso(raw) {
+  const m = /^(\d{1,2}) ([A-Za-z]{3}) (\d{4}) (\d{1,2}) (\d{2}) ([ap]m)$/i.exec(raw || '');
+  const mon = m ? MONTHS.indexOf(m[2].toLowerCase()) : -1;
+  if (mon < 0) return '';
+  let h = +m[4] % 12; if (m[6].toLowerCase() === 'pm') h += 12;
+  return `${m[3]}-${p2(mon + 1)}-${p2(+m[1])} ${p2(h)}:${m[5]}`;
+}
+// today's date in IST ('YYYY-MM-DD'): the portal unlocks sessions by IST calendar day, wherever this runs
+function todayIst() {
+  const d = new Date(Date.now() + 5.5 * 3600 * 1000);
+  return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+}
+
+// ---------- Google Sheet (Apps Script web app)
+function fail(msg) { console.error(msg); process.exit(1); }
+async function sheetCall(body) {
+  let txt;
+  try {
+    const r = await fetch(process.env.SHEET_WEBHOOK, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ token: process.env.SHEET_TOKEN || '', ...body }),
+    });
+    txt = await r.text();
+  } catch (e) { fail('Cannot reach the Google Sheet web app (' + e.message + '). Check SHEET_WEBHOOK.'); }
+  let j;
+  try { j = JSON.parse(txt); } catch { j = null; }
+  if (!j || Array.isArray(j) || j.ok !== true) {
+    const hint = (j && j.error === 'forbidden') ? 'SHEET_TOKEN does not match TOKEN in Apps Script.'
+      : (j && j.error) ? j.error
+      : 'Unexpected reply: "' + (txt || '').slice(0, 120).replace(/\s+/g, ' ') + '". Paste the latest apps_script/Code.gs and redeploy it as a New version.';
+    fail('Sheet error: ' + hint);
+  }
+  return j;
+}
+
+const statusOf = (it) => (it.checked ? 'Marked' : it.disabled ? 'Locked' : 'Pending');
+
+// everything we know about one batch page, in the shape the sheet receiver expects
+function buildBatch(id, res, all) {
+  const today = todayIst();
+  const course = res.title.replace(/\s*PWS-[A-Z0-9-]+\s*$/, '').trim() || `Batch ${id}`;
+  const items = []; let skipped = 0;
+  for (const it of res.items) {
+    if (!it.topic || !it.week) { skipped++; continue; }
+    const planned = plannedIso(it.planned);
+    if (!all && planned && planned > today) continue;   // session not unlocked yet
+    items.push({ week: it.week, planned, topic: it.topic, status: statusOf(it), markedAt: it.checked ? markedIso(it.markedRaw) : '' });
+  }
+  return { batchId: id, course, items, skipped };
+}
+
+function printSync(resp) {
+  for (const r of resp.results) {
+    if (r.error) console.log(`  ${r.course || r.batchId}: ERROR ${r.error}`);
+    else if (!r.tab) console.log(`  ${r.course}: nothing to add yet`);
+    else console.log(`  ${r.tab}: +${r.added} new, ${r.updated} status change(s), ${r.missing} not on portal anymore (${r.total} rows)`);
+  }
+  console.log(`Sheet: ${resp.spreadsheet}  ${resp.url}`);
+}
 
 // ---------- fetch
-const COLS = ['BatchID', 'Course', 'Week', 'Planned', 'Topic', 'Covered'];
 async function cmdFetch(a, page) {
   const ids = a.batch.length ? a.batch : await batchIds(page);
-  if (!ids.length) { console.error('No batches found - run with --debug and send me debug/ files'); process.exit(1); }
-  const rows = [], today = new Date(); today.setHours(23, 59, 59, 0);
+  if (!ids.length) fail('No batches found - run with --debug and send me the debug/ files');
+  const batches = [];
   for (const id of ids) {
-    const res = await openBatch(page, id, a.debug);
-    const course = res.title.replace(/\s*PWS-[A-Z0-9-]+\s*$/, '').trim() || `Batch ${id}`;
-    let count = 0;
-    for (const it of res.items) {
-      if (it.checked) continue;
-      const d = plannedDate(it.planned);
-      if (!a.all && d && d > today) continue;   // not unlocked yet
-      rows.push({ BatchID: id, Course: course, Week: it.week, Planned: iso(d), Topic: it.topic, Covered: '' }); count++;
-    }
-    console.log(`  ${course}: ${count} pending topics`);
+    const b = buildBatch(id, await openBatch(page, id, a.debug), a.all);
+    const n = (st) => b.items.filter((i) => i.status === st).length;
+    console.log(`  ${b.course}: ${b.items.length} topics read (${n('Marked')} marked, ${n('Pending')} pending, ${n('Locked')} locked)`);
+    if (b.skipped) console.log(`    warning: ${b.skipped} checkbox(es) skipped (week/topic not detected) - run with --debug`);
+    if (!b.items.length) console.log('    warning: no topics read from this batch - run with --debug if unexpected');
+    batches.push(b);
   }
-  const r = await fetch(process.env.SHEET_WEBHOOK, {
-    method: 'POST', headers: { 'Content-Type': 'text/plain' },
-    body: JSON.stringify({ token: process.env.SHEET_TOKEN || '', rows }),
-  });
-  console.log(`Sent ${rows.length} topics to Google Sheet:`, (await r.text()).slice(0, 500));
+  printSync(await sheetCall({ action: 'sync', batches }));
 }
 
 // ---------- mark
 const YES = new Set(['true', 'yes', 'y', '1', 'x', '✓', '✔', 'done', 'covered']);
-async function readRows() {   // read straight from the private Google Sheet via the Apps Script web app
-  const r = await fetch(process.env.SHEET_WEBHOOK, {
-    method: 'POST', headers: { 'Content-Type': 'text/plain' },
-    body: JSON.stringify({ token: process.env.SHEET_TOKEN || '', action: 'read' }),
-  });
-  const txt = await r.text();
-  try { return JSON.parse(txt); }
-  catch { console.error('Sheet read failed: ' + txt.slice(0, 200) + '\n(Wrong SHEET_TOKEN, or Apps Script not redeployed as a New version?)'); process.exit(1); }
-}
 async function cmdMark(a, page) {
-  const all = await readRows();
-  const rows = all.filter((r) => YES.has(norm(r.Covered)));
-  if (!rows.length) { console.log(`No rows with Covered ticked in the sheet (${all.length} rows, nothing to do).`); return; }
+  const all = (await sheetCall({ action: 'read' })).rows;
+  const ticked = all.filter((r) => YES.has(norm(r.covered)));
+  const rows = ticked.filter((r) => norm(r.status) !== 'marked');   // rows the sheet already shows as Marked are history
+  const doneBefore = ticked.length - rows.length, notTicked = all.length - ticked.length;
+  if (!rows.length) { console.log(`Nothing to do: ${doneBefore} ticked row(s) already marked earlier, ${notTicked} row(s) not ticked.`); return; }
   const byBatch = {};
-  for (const r of rows) (byBatch[r.BatchID] ||= []).push(r);
-  const tally = {};
+  for (const r of rows) (byBatch[r.batchId] ||= []).push(r);
+  const tally = {}, touched = [];
   for (const [id, items] of Object.entries(byBatch)) {
     const res = await openBatch(page, id, a.debug);
-    const index = new Map();
-    for (const it of res.items) { const k = norm(it.week) + '|' + norm(it.topic); if (!index.has(k)) index.set(k, it); }
-    console.log('\n' + (res.title || id));
+    const index = new Map(), count = {};
+    for (const it of res.items) {   // same key the sheet uses: week + topic + occurrence
+      const base = norm(it.week) + '|' + norm(it.topic);
+      count[base] = (count[base] || 0) + 1;
+      index.set(base + '|' + count[base], it);
+    }
+    console.log('\n' + (items[0].course || res.title || id));
     for (const r of items) {
-      const it = index.get(norm(r.Week) + '|' + norm(r.Topic));
+      const it = index.get(norm(r.week) + '|' + norm(r.topic) + '|' + r.occ);
       let status;
-      if (!it) status = 'NOT FOUND on portal (topic text/week changed?)';
-      else if (it.checked) status = 'already marked';
+      if (!it) status = 'NOT FOUND on portal (topic text/week changed? run fetch)';
+      else if (it.checked) {
+        status = 'already marked';
+        if (a.apply && norm(r.status) !== 'marked' && !touched.includes(id)) touched.push(id);   // sheet is behind the portal: refresh it
+      }
       else if (it.disabled) status = 'LOCKED (not unlocked yet / not your session)';
       else if (!a.apply) status = 'would mark (dry run)';
       else {
@@ -196,16 +250,22 @@ async function cmdMark(a, page) {
           await page.waitForTimeout(400);
           const st = (await el.getAttribute('aria-checked')) || (await el.getAttribute('data-state')) || '';
           status = st === 'true' || st === 'checked' ? 'MARKED' : 'clicked - please verify';
-        } catch (e) { status = 'FAILED: ' + e.name; }
+          if (!touched.includes(id)) touched.push(id);
+        } catch (e) { status = 'FAILED: ' + e.name; if (!touched.includes(id)) touched.push(id); }
         await sleep(400);
       }
-      console.log(`  [${r.Week}] ${r.Topic.slice(0, 70)} -> ${status}`);
+      console.log(`  [${r.week}] ${r.topic.slice(0, 70)} -> ${status}`);
       const key = status.split(' (')[0].split(':')[0]; tally[key] = (tally[key] || 0) + 1;
     }
   }
-  console.log(`\nSummary: ${rows.length} ticked row(s) processed, ${all.length - rows.length} row(s) not ticked (ignored).`);
+  console.log(`\nSummary: ${rows.length} ticked row(s) processed; ${doneBefore} already marked earlier (not touched); ${notTicked} row(s) not ticked (ignored).`);
   console.log('  ' + Object.entries(tally).map(([k, v]) => `${k}: ${v}`).join(' | '));
-  if (!a.apply) console.log('Dry run: nothing changed on the portal. Add --apply to mark.');
+  if (!a.apply) { console.log('Dry run: nothing changed on the portal. Add --apply to mark.'); return; }
+  if (touched.length) {   // write the new Status / Marked at back to the sheet
+    const batches = [];
+    for (const id of touched) batches.push(buildBatch(id, await openBatch(page, id, false), false));
+    printSync(await sheetCall({ action: 'sync', batches }));
+  }
 }
 
 // ---------- main

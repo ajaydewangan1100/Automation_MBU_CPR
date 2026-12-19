@@ -2,7 +2,16 @@
   "name": "pw-topics",
   "version": "1.0.0",
   "description": "Fetch and mark covered topics on the PW Skills teacher portal",
-  "bin": { "pwtopics": "pwtopics.js" },
-  "scripts": { "fetch": "node pwtopics.js fetch", "setup": "npx playwright install chromium" },
-  "dependencies": { "playwright": "^1.49.0" }
+  "bin": {
+    "pwtopics": "pwtopics.js"
+  },
+  "scripts": {
+    "fetch": "node pwtopics.js fetch",
+    "mark": "node pwtopics.js mark",
+    "test": "node test/run.js",
+    "setup": "npx playwright install chromium"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0"
+  }
 }
