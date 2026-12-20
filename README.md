@@ -33,11 +33,12 @@ One tab per course, all with the same columns (this is what makes dashboards eas
 | **Week** | e.g. `Week 2` | script |
 | **Planned** | planned session date | script |
 | **Topic** | exact topic text from the portal | script |
-| **Covered** | checkbox | **Assistant Faculty** (the only column they edit) |
+| **Covered** | checkbox | **Assistant Faculty** |
 | **Status** | `Pending`, `Marked`, `Locked` (not allowed yet), `Not on portal` (topic was renamed/removed there) | script |
 | **Marked at** | the portal's own marked time | script |
 | **Course** | course name (kept current if renamed) | script |
 | **BatchID** | portal batch id, the stable key of the tab | script |
+| **Reason** | why a topic was NOT delivered (dropdown: Class rescheduled, Mentor unavailable, Holiday, FSD / other class clash, Technical issue, Students unavailable / exams, Will cover next class, Other; you may also type your own) | **Assistant Faculty** / you |
 
 Rules the sync follows:
 - Existing rows are **never deleted or reordered**; new topics/weeks are **appended below**.
@@ -92,14 +93,19 @@ You should see one line per course and then the sheet link. Open the sheet: a ta
    };
    ```
 2. Reload the sheet, then menu **CPR -> Apply course permissions** (first time: approve the permissions).
-3. Result on every course tab: **only the Covered column is editable by that course's faculty; everything else, including the header, is editable by you only.** Faculty of course A cannot tick anything on course B's tab.
+3. Result on every course tab: **only the Covered and Reason columns are editable by that course's faculty; everything else, including the header, is editable by you only.** Faculty of course A cannot edit anything on course B's tab. The `Dashboard` tab is locked to you (everyone can still view it).
 
 Notes:
 - The menu adds the emails as sheet editors for you (they must be Google accounts).
-- Safe to run again whenever you change `FACULTY`, or after a course grows past ~990 topics (the protections cover the sheet's current rows).
+- Safe to run again whenever you change `FACULTY`, or after a course grows past ~990 topics (the protections cover the sheet's current rows). Re-run it once after upgrading so the Reason column gets its protection too.
 - No faculty listed for a batch means only you can tick Covered on that tab (the menu tells you).
 - Without the script you can do the same by hand: **Data -> Protect sheets and ranges**.
 - Tip for faculty: **Data -> Filter views -> Create** with *Status = Pending* hides history for just their own view.
+
+### Upgrading to the Reason column + Dashboard version
+1. Paste the new `Code.gs` over the old one **keeping your own `TOKEN` and `FACULTY`**, then **Deploy -> Manage deployments -> pencil -> Version: New version -> Deploy** (same URL).
+2. `git pull`. Reload the sheet. Existing tabs get the Reason column automatically on the next `fetch` (or the next Apply permissions).
+3. Menu **CPR -> Apply course permissions**, then **CPR -> Build / refresh dashboard**.
 
 ### Upgrading from the old single-"Topics"-tab version
 1. Paste the new `Code.gs` over the old one **and keep your own `TOKEN`**, then **Deploy -> Manage deployments -> pencil -> Version: New version -> Deploy** (same URL).
@@ -146,17 +152,23 @@ The tool only ever **ticks** topics; it never unticks anything on the portal.
 
 ---
 
-## Building reports and dashboards
+## The Dashboard tab (one extra tab, all formulas)
 
-Because every course tab has the same columns, a dashboard needs no extra data entry:
+Build it once: menu **CPR -> Build / refresh dashboard**. It reads only the course tabs, so it needs no other data entry. Anything you type in the **Reason** column of a course tab shows up on the Dashboard straight away.
 
-- **Stack all courses** in a `Dashboard` tab (add each new course tab to the list):
-  `={'Course A'!A2:H; 'Course B'!A2:H; 'Course C'!A2:H}`
-  then wrap it with `FILTER(..., col<>"")` to drop blank rows.
-- **Coverage per course** (columns: 3 = Topic, 5 = Status, 7 = Course):
-  `=QUERY({...stack...}, "select Col7, count(Col3) where Col3 <> '' group by Col7 label count(Col3) 'Topics'")`, and the same with `where Col5 = 'Marked'`.
-- **Overdue** = `Status` is `Pending` and `Planned` is before today. **Late** = `Marked at` is after `Planned`.
-- Group by **BatchID** (column H) rather than Course name if you want to be rename-proof.
+It is rebuilt automatically after a `fetch` that adds new weeks or a new course tab (the CLI prints `Dashboard: refreshed`). Run the menu item again only if you added a tab by hand. Your two settings below survive a rebuild. If a tab called `Dashboard` already exists that this tool did not create, it is left alone and you are told to rename it.
+
+**Settings (top of the tab):** `C4` grace days (default 0): a topic counts as *on time* if marked within this many days after its planned date. `C5` risk share (default 10%): a course is **Behind** when overdue topics exceed this share of due topics, **Watch** when it has any overdue, else **On track**.
+
+**What it shows**
+1. **KPI tiles**: courses, topics due, delivered %, overdue, overdue without a reason.
+2. **Per-course summary**: weeks, topics due, delivered, delivered %, overdue, due today, upcoming, on time, late, average delay (days), overdue with / without a reason, last delivered, health. Plus a total row and a stacked chart.
+3. **Week by week, every course**: week, planned date, topics planned, delivered, not delivered, pending, delivered %, last delivered on, on time / late, status, **the not-delivered topics and their reasons**.
+4. **Overdue list**: every overdue topic across all courses with its week, date, status and reason (spills automatically; shows "No overdue topics" when empty).
+
+**Definitions.** *Due* = planned date has arrived (today IST counts). *Delivered* = Status `Marked`. *Overdue* = due, not marked, not `Not on portal`. *Late* = marked after the planned date plus grace. Topics with Status `Not on portal` are excluded from everything.
+
+Extra ideas that need no new tab: a pivot or `QUERY` over the course tabs grouped by **Reason** (which reason loses most classes), or by week for trends. Group by **BatchID** (column H) to stay rename-proof.
 
 ## Updating the tool
 ```
@@ -165,9 +177,9 @@ git pull
 If a change note says `Code.gs` changed: paste the new `apps_script/Code.gs` (keep your `TOKEN` and your `FACULTY` list), then **Deploy -> Manage deployments -> pencil -> Version: New version -> Deploy**. The URL stays the same.
 
 ## Tests (`npm test`)
-The tests run the real `Code.gs` against an in-memory imitation of Google Sheets, and the real command-line tool against a mock portal.
-They cover: one tab per course, append-only history across several weeks, faculty ticks never lost, duplicate topic names, renamed topics, hand-marked topics, manual unticks, renamed tabs/courses, permissions on every cell, wrong token, outdated script version.
-They can **not** prove how Google itself renders or enforces things (colours, protections). After setup, check once in the real sheet: (1) a tab per course with checkboxes in Covered, (2) tick a row, `mark` (dry run), `mark --apply`, see Status turn `Marked`, (3) sign in as a faculty (or ask one) and confirm they can tick only their own tab's Covered cells.
+`npm test` runs two suites. `test/run.js` runs the real `Code.gs` against an in-memory imitation of Google Sheets, and the real command-line tool against a mock portal. `test/formulas.js` builds the Dashboard and evaluates its formulas with HyperFormula against hand-calculated numbers (settings changes and live edits included). It is skipped if `hyperformula` is not installed.
+They cover: one tab per course, append-only history across several weeks, faculty ticks never lost, duplicate topic names, renamed topics, hand-marked topics, manual unticks, renamed tabs/courses, permissions on every cell, the Reason column, the Dashboard build/refresh/lock, wrong token, outdated script version.
+They can **not** prove how Google itself renders or enforces things (colours, protections). After setup, check once in the real sheet: (1) a tab per course with checkboxes in Covered, (2) pick a Reason on a pending row and check the Dashboard shows it (a `TEXTJOIN`/`UNIQUE`/`CHOOSECOLS` formula and the chart are Google-only and were only syntax-checked), (3) tick a row, `mark` (dry run), `mark --apply`, see Status turn `Marked`, (4) sign in as a faculty (or ask one) and confirm they can edit only their own tab's Covered and Reason cells.
 
 ## Troubleshooting
 

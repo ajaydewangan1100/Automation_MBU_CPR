@@ -17,9 +17,13 @@ const FACULTY = {
   // '83': ['faculty.two@gmail.com', 'faculty.three@gmail.com'],
 };
 
-const HEADERS = ['Week', 'Planned', 'Topic', 'Covered', 'Status', 'Marked at', 'Course', 'BatchID'];
-const COL = { WEEK: 1, PLANNED: 2, TOPIC: 3, COVERED: 4, STATUS: 5, MARKED: 6, COURSE: 7, BATCH: 8 };
-const NCOLS = HEADERS.length;
+const CORE_HEADERS = ['Week', 'Planned', 'Topic', 'Covered', 'Status', 'Marked at', 'Course', 'BatchID'];   // written by the sync
+const COL = { WEEK: 1, PLANNED: 2, TOPIC: 3, COVERED: 4, STATUS: 5, MARKED: 6, COURSE: 7, BATCH: 8, REASON: 9 };
+const NCOLS = CORE_HEADERS.length;   // Reason (column 9) is typed by people, never written by the sync
+
+// Dropdown for the Reason column (people may also type their own text). Used for topics that were not delivered.
+const REASONS = ['Class rescheduled', 'Mentor unavailable', 'Holiday', 'FSD / other class clash', 'Technical issue',
+                 'Students unavailable / exams', 'Will cover next class', 'Other'];
 const TEXT_COLS = [COL.WEEK, COL.TOPIC, COL.COURSE, COL.BATCH];   // kept as plain text so "1/2" or "=x" never turn into dates/formulas
 
 // ------------------------------------------------------------------ web app entry points
@@ -145,7 +149,7 @@ function tabName_(course, id) {
 // ------------------------------------------------------------------ sheet I/O
 function isCourseSheet_(sh) {
   if (sh.getLastColumn() < NCOLS) return false;
-  return sh.getRange(1, 1, 1, NCOLS).getValues()[0].map(String).join('|') === HEADERS.join('|');
+  return sh.getRange(1, 1, 1, NCOLS).getValues()[0].map(String).join('|') === CORE_HEADERS.join('|');   // Reason column is optional (older tabs)
 }
 
 function findSheet_(ss, id) {
@@ -167,7 +171,7 @@ function uniqueName_(ss, base, id) {
 
 function createSheet_(ss, course, id) {
   const sh = ss.insertSheet(uniqueName_(ss, tabName_(course, id), id));
-  sh.getRange(1, 1, 1, NCOLS).setValues([HEADERS]).setFontWeight('bold').setBackground('#eeeeee');
+  sh.getRange(1, 1, 1, NCOLS).setValues([CORE_HEADERS]).setFontWeight('bold').setBackground('#eeeeee');
   sh.setFrozenRows(1);
   [90, 100, 520, 80, 110, 170, 220, 70].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
   const rows = sh.getMaxRows() - 1;
@@ -180,7 +184,20 @@ function createSheet_(ss, course, id) {
   };
   sh.setConditionalFormatRules([rule('Marked', '#d9ead3'), rule('Pending', '#fff2cc'),
                                 rule('Locked', '#eeeeee'), rule('Not on portal', '#f4cccc')]);
+  ensureReason_(sh);
   return sh;
+}
+
+// Adds the "Reason" column (with its dropdown) to a course tab if it does not have it yet. Safe to call any time.
+function ensureReason_(sh) {
+  if (String(sh.getRange(1, COL.REASON).getValue()) === 'Reason') return false;
+  sh.getRange(1, COL.REASON).setValue('Reason').setFontWeight('bold').setBackground('#eeeeee');
+  sh.setColumnWidth(COL.REASON, 260);
+  const rows = sh.getMaxRows() - 1;
+  sh.getRange(2, COL.REASON, rows, 1).setNumberFormat('@');
+  sh.getRange(2, COL.REASON, rows, 1).setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList(REASONS, true).setAllowInvalid(true).build());
+  return true;
 }
 
 function readSheetRows_(sh) {
@@ -204,9 +221,13 @@ function syncBatch_(ss, b) {
   if (!id) throw new Error('batch without batchId');
   const items = (b.items || []).filter(function (it) { return it && String(it.topic).trim() && String(it.week).trim(); });
   let sh = findSheet_(ss, id);
+  let newTab = false;
   if (!sh) {
     if (!items.length) return { batchId: id, course: b.course, tab: '', added: 0, updated: 0, missing: 0, total: 0 };
     sh = createSheet_(ss, b.course, id);
+    newTab = true;
+  } else {
+    ensureReason_(sh);   // tabs created by an older version get the Reason column
   }
   const cur = readSheetRows_(sh);
   const m = mergeBatch_(cur.rows, items);
@@ -248,7 +269,7 @@ function syncBatch_(ss, b) {
     sh.getRange(start, COL.MARKED, fresh.length, 1).setNumberFormat('dd mmm yyyy, hh:mm AM/PM');
   }
   return { batchId: id, course: b.course, tab: sh.getName(), added: m.added, updated: m.updated,
-           missing: m.missing, total: cur.rows.length + fresh.length };
+           missing: m.missing, total: cur.rows.length + fresh.length, newTab: newTab };
 }
 
 function syncAll_(ss, batches) {
@@ -257,7 +278,13 @@ function syncAll_(ss, batches) {
     try { return syncBatch_(ss, b); }
     catch (err) { return { batchId: b && b.batchId, course: b && b.course, error: String(err && err.message ? err.message : err) }; }
   });
-  return { ok: true, spreadsheet: ss.getName(), url: ss.getUrl(), results: results };
+  const resp = { ok: true, spreadsheet: ss.getName(), url: ss.getUrl(), results: results };
+  const changed = results.some(function (r) { return r.added > 0 || r.newTab; });
+  if (changed && ss.getSheetByName(DASH)) {   // new weeks / a new course: the Dashboard's week list and course list must grow
+    try { buildDashboard_(ss); resp.dashboard = 'refreshed'; }
+    catch (err) { resp.dashboard = 'NOT refreshed: ' + String(err && err.message ? err.message : err); }
+  }
+  return resp;
 }
 
 function readRows_(ss) {
@@ -276,9 +303,241 @@ function readRows_(ss) {
   return out;
 }
 
+// ------------------------------------------------------------------ Dashboard (ONE tab, live formulas)
+// Built by the menu CPR > Build / refresh dashboard, and rebuilt automatically after a sync that adds weeks or courses.
+// Everything on it is a formula over the course tabs, so ticks, Status, Marked at and Reason edits show up instantly.
+// Only the two settings cells (C4, C5) are meant to be typed in; they survive rebuilds.
+const DASH = 'Dashboard';
+const DASH_TITLE = 'CPR Dashboard';
+const GRACE = '$C$4';   // days after the planned date that still count as "on time"
+const RISK = '$C$5';    // share of due topics that may be overdue before a course is flagged "Behind"
+
+function q_(name) { return "'" + String(name).replace(/'/g, "''") + "'"; }
+
+// open-ended column ranges of one course tab: k.A = 'Tab'!$A$2:$A ... k.I (A Week, B Planned, C Topic, D Covered, E Status, F Marked at, G Course, H BatchID, I Reason)
+function colRanges_(tab) {
+  const k = {};
+  'ABCDEFGHI'.split('').forEach(function (c) { k[c] = q_(tab) + '!$' + c + '$2:$' + c; });
+  return k;
+}
+
+// COUNTIFS criteria for "planned date passed and not delivered" (topics removed from the portal are not counted)
+function overdueCrit_(k) {
+  return k.C + ',"<>",' + k.E + ',"<>Marked",' + k.E + ',"<>Not on portal",' + k.B + ',"<"&TODAY()';
+}
+
+// SUMPRODUCT wrapped in ARRAYFORMULA: forces array evaluation of the conditions in every spreadsheet engine
+function sp_(expr) { return 'ARRAYFORMULA(SUMPRODUCT(' + expr + '))'; }
+
+function dashSummaryRow_(tab, r, wk) {   // wk = absolute range of the week table's Course column
+  const k = colRanges_(tab), q = q_(tab), ov = overdueCrit_(k);
+  const marked = '(' + k.E + '="Marked")*(' + k.F + '>0)*(' + k.B + '>0)';
+  return [
+    '=' + q + '!$G$2',
+    '=' + q + '!$H$2',
+    '=' + sp_('--(' + wk + '=$A' + r + ')'),
+    '=COUNTIFS(' + k.C + ',"<>",' + k.B + ',"<="&TODAY(),' + k.E + ',"<>Not on portal")',
+    '=COUNTIFS(' + k.E + ',"Marked")',
+    '=IF(D' + r + '=0,"",E' + r + '/D' + r + ')',
+    '=COUNTIFS(' + ov + ')',
+    '=COUNTIFS(' + k.C + ',"<>",' + k.E + ',"<>Marked",' + k.E + ',"<>Not on portal",' + k.B + ',TODAY())',
+    '=COUNTIFS(' + k.C + ',"<>",' + k.E + ',"<>Marked",' + k.E + ',"<>Not on portal",' + k.B + ',">"&TODAY())',
+    '=' + sp_(marked + '*(' + k.F + '<' + k.B + '+' + GRACE + '+1)'),
+    '=' + sp_(marked + '*(' + k.F + '>=' + k.B + '+' + GRACE + '+1)'),
+    '=IF(J' + r + '+K' + r + '=0,"",(' + sp_(marked + '*INT(' + k.F + ')') + '-' + sp_(marked + '*' + k.B) + ')/(J' + r + '+K' + r + '))',
+    '=COUNTIFS(' + ov + ',' + k.I + ',"<>")',
+    '=G' + r + '-M' + r,
+    '=IF(E' + r + '=0,"",MAX(' + k.F + '))',
+    '=IF(D' + r + '=0,"",IF(G' + r + '=0,"On track",IF(G' + r + '/D' + r + '<=' + RISK + ',"Watch","Behind")))',
+  ];
+}
+
+function dashWeekRow_(tab, r) {   // week label is in column B of row r
+  const k = colRanges_(tab), q = q_(tab);
+  const wkEq = k.A + ',$B' + r;
+  const marked = '(' + k.A + '=$B' + r + ')*(' + k.E + '="Marked")*(' + k.F + '>0)*(' + k.B + '>0)';
+  const notDone = k.A + '=$B' + r + ',' + k.E + '<>"Marked",' + k.E + '<>"Not on portal",' + k.B + '<TODAY()';
+  return [
+    '=' + q + '!$G$2',
+    null,   // week label (written as text by the caller)
+    '=IF(D' + r + '=0,"",MINIFS(' + k.B + ',' + wkEq + '))',
+    '=COUNTIFS(' + wkEq + ',' + k.C + ',"<>",' + k.E + ',"<>Not on portal")',
+    '=COUNTIFS(' + wkEq + ',' + k.E + ',"Marked")',
+    '=COUNTIFS(' + wkEq + ',' + k.C + ',"<>",' + k.E + ',"<>Marked",' + k.E + ',"<>Not on portal",' + k.B + ',"<"&TODAY())',
+    '=D' + r + '-E' + r + '-F' + r,
+    '=IF(D' + r + '=0,"",E' + r + '/D' + r + ')',
+    '=IF(E' + r + '=0,"",MAXIFS(' + k.F + ',' + wkEq + ',' + k.E + ',"Marked"))',
+    '=' + sp_(marked + '*(' + k.F + '<' + k.B + '+' + GRACE + '+1)'),
+    '=' + sp_(marked + '*(' + k.F + '>=' + k.B + '+' + GRACE + '+1)'),
+    '=IF(D' + r + '=0,"",IF(E' + r + '=D' + r + ',"Complete",IF(F' + r + '>0,"Not fully delivered",IF(C' + r + '>TODAY(),"Upcoming","In progress"))))',
+    '=IF(F' + r + '=0,"",IFERROR(TEXTJOIN(" | ",TRUE,FILTER(' + k.C + ',' + notDone + ',' + k.C + '<>"")),""))',
+    '=IF(F' + r + '=0,"",IFERROR(TEXTJOIN("; ",TRUE,UNIQUE(FILTER(' + k.I + ',' + notDone + ',' + k.I + '<>""))),""))',
+  ];
+}
+
+// Pure layout calculation (unit-tested): where every block of the Dashboard goes.
+function dashLayout_(nCourses, nWeekRows) {
+  const sumHead = 11, sumFirst = 12, sumLast = sumFirst + nCourses - 1, total = sumLast + 1;
+  const chartTop = total + 2, weekTitle = chartTop + 18, weekHead = weekTitle + 1, weekFirst = weekHead + 1;
+  const weekLast = weekFirst + nWeekRows - 1, ovTitle = weekLast + 3, ovHead = ovTitle + 1, ovFirst = ovHead + 1;
+  return { sumHead: sumHead, sumFirst: sumFirst, sumLast: sumLast, total: total, chartTop: chartTop, weekTitle: weekTitle,
+           weekHead: weekHead, weekFirst: weekFirst, weekLast: weekLast, ovTitle: ovTitle, ovHead: ovHead, ovFirst: ovFirst };
+}
+
+function courseTabs_(ss) {
+  return ss.getSheets().filter(function (sh) { return isCourseSheet_(sh) && sh.getLastRow() >= 2; });
+}
+
+function buildDashboard_(ss) {
+  const tabs = courseTabs_(ss);
+  let sh = ss.getSheetByName(DASH);
+  let grace = 0, risk = 0.1;
+  if (sh) {
+    if (sh.getLastRow() > 0 && String(sh.getRange(1, 1).getValue()) !== DASH_TITLE)
+      throw new Error('A tab named "' + DASH + '" already exists and was not created by this tool. Rename or delete it, then build again.');
+    const g = sh.getRange('C4').getValue(), rk = sh.getRange('C5').getValue();   // keep the user's settings
+    if (typeof g === 'number' && g >= 0) grace = g;
+    if (typeof rk === 'number' && rk > 0 && rk <= 1) risk = rk;
+    sh.getCharts().forEach(function (c) { sh.removeChart(c); });
+    sh.clear();
+    sh.setConditionalFormatRules([]);
+  } else {
+    sh = ss.insertSheet(DASH, 0);
+  }
+  tabs.forEach(ensureReason_);
+
+  sh.getRange('A1').setValue(DASH_TITLE).setFontSize(18).setFontWeight('bold');
+  if (!tabs.length) {
+    sh.getRange('A3').setValue('No course tabs yet. Run "node pwtopics.js fetch" first, then CPR > Build / refresh dashboard.');
+    return 'Dashboard created (no course tabs yet).';
+  }
+
+  // ---- what to show: one summary row per course tab, one week row per (course, week)
+  const weeks = tabs.map(function (t) {
+    const seen = Object.create(null), out = [];
+    readSheetRows_(t).rows.forEach(function (r) { if (r.week && !seen[r.week]) { seen[r.week] = true; out.push(r.week); } });
+    return out;
+  });
+  const nWeekRows = weeks.reduce(function (n, w) { return n + w.length; }, 0);
+  const L = dashLayout_(tabs.length, nWeekRows);
+  const needRows = L.ovFirst + 400 - sh.getMaxRows();   // room for the week table and the not-delivered list below it
+  if (needRows > 0) sh.insertRowsAfter(sh.getMaxRows(), needRows);
+  const wkRange = '$A$' + L.weekFirst + ':$A$' + L.weekLast;
+
+  // ---- header + settings
+  sh.getRange('A2').setValue('="Live view of all course tabs  |  today is "&TEXT(TODAY(),"dd mmm yyyy")').setFontColor('#666666');
+  sh.getRange('A4').setValue('Delivered counts as ON TIME if marked within this many days after the planned date:');
+  sh.getRange('C4').setValue(grace).setBackground('#fff2cc').setFontWeight('bold');
+  sh.getRange('A5').setValue('Course is flagged "Behind" when overdue topics exceed this share of due topics:');
+  sh.getRange('C5').setValue(risk).setNumberFormat('0%').setBackground('#fff2cc').setFontWeight('bold');
+  sh.getRange('D4').setValue('<- you can change these two cells').setFontColor('#666666');
+
+  // ---- KPI tiles
+  const T = L.total;
+  sh.getRange(7, 1, 1, 8).setValues([['Courses', 'Topics due so far', 'Delivered', 'Delivered %', 'Not delivered (overdue)',
+                                      'Overdue with a reason', 'Delivered on time', 'Delivered late']]);
+  sh.getRange(8, 1, 1, 8).setValues([[
+    '=ROWS(A' + L.sumFirst + ':A' + L.sumLast + ')', '=D' + T, '=E' + T, '=F' + T, '=G' + T,
+    '=IF(G' + T + '=0,"",M' + T + '/G' + T + ')', '=IF(J' + T + '+K' + T + '=0,"",J' + T + '/(J' + T + '+K' + T + '))', '=K' + T]]);
+  sh.getRange(7, 1, 1, 8).setFontWeight('bold').setFontColor('#666666');
+  sh.getRange(8, 1, 1, 8).setFontSize(20).setFontWeight('bold').setHorizontalAlignment('left');
+  sh.getRange(8, 4).setNumberFormat('0%'); sh.getRange(8, 6).setNumberFormat('0%'); sh.getRange(8, 7).setNumberFormat('0%');
+
+  // ---- course summary
+  sh.getRange(L.sumHead - 1, 1).setValue('Course summary (topics whose planned date has been reached)').setFontWeight('bold').setFontSize(13);
+  const sumHeaders = ['Course', 'BatchID', 'Weeks', 'Topics due', 'Delivered', 'Delivered %', 'Not delivered (overdue)', 'Due today (pending)',
+                      'Upcoming (pending)', 'On time', 'Late', 'Avg delay (days)', 'Overdue with reason', 'Overdue WITHOUT reason',
+                      'Last delivered', 'Health'];
+  sh.getRange(L.sumHead, 1, 1, sumHeaders.length).setValues([sumHeaders]);
+  const sumRows = tabs.map(function (t, i) { return dashSummaryRow_(t.getName(), L.sumFirst + i, wkRange); });
+  sh.getRange(L.sumFirst, 1, sumRows.length, sumHeaders.length).setValues(sumRows);
+  const f = L.sumFirst, l = L.sumLast;
+  const sum = function (c) { return '=SUM(' + c + f + ':' + c + l + ')'; };
+  sh.getRange(T, 1, 1, sumHeaders.length).setValues([[
+    'All courses', '', sum('C'), sum('D'), sum('E'), '=IF(D' + T + '=0,"",E' + T + '/D' + T + ')', sum('G'), sum('H'), sum('I'), sum('J'),
+    sum('K'), '', sum('M'), '=G' + T + '-M' + T, '=IF(COUNT(O' + f + ':O' + l + ')=0,"",MAX(O' + f + ':O' + l + '))',
+    '=IF(D' + T + '=0,"",IF(G' + T + '=0,"On track",IF(G' + T + '/D' + T + '<=' + RISK + ',"Watch","Behind")))']]);
+  sh.getRange(L.sumHead, 1, 1, sumHeaders.length).setFontWeight('bold').setBackground('#eeeeee').setWrap(true);
+  sh.getRange(T, 1, 1, sumHeaders.length).setFontWeight('bold').setBackground('#f6f6f6');
+  sh.getRange(f, 6, T - f + 1, 1).setNumberFormat('0%');
+  sh.getRange(f, 12, T - f + 1, 1).setNumberFormat('0.0');
+  sh.getRange(f, 15, T - f + 1, 1).setNumberFormat('dd mmm yyyy');
+
+  // ---- week by week (every course, every week synced so far)
+  sh.getRange(L.weekTitle, 1).setValue('Week by week: planned vs delivered, with the reason when not delivered').setFontWeight('bold').setFontSize(13);
+  const weekHeaders = ['Course', 'Week', 'Planned date', 'Topics planned', 'Delivered', 'Not delivered (overdue)', 'Pending (not due yet / today)',
+                       'Delivered %', 'Last delivered on', 'On time', 'Late', 'Status', 'Not delivered topics', 'Reasons given (from the Reason column)'];
+  sh.getRange(L.weekHead, 1, 1, weekHeaders.length).setValues([weekHeaders]).setFontWeight('bold').setBackground('#eeeeee').setWrap(true);
+  const weekRows = [];
+  tabs.forEach(function (t, i) {
+    weeks[i].forEach(function (w) {
+      const row = dashWeekRow_(t.getName(), L.weekFirst + weekRows.length);
+      row[1] = w;
+      weekRows.push(row);
+    });
+  });
+  sh.getRange(L.weekFirst, 2, weekRows.length, 1).setNumberFormat('@');
+  sh.getRange(L.weekFirst, 1, weekRows.length, weekHeaders.length).setValues(weekRows);
+  sh.getRange(L.weekFirst, 3, weekRows.length, 1).setNumberFormat('dd mmm yyyy');
+  sh.getRange(L.weekFirst, 8, weekRows.length, 1).setNumberFormat('0%');
+  sh.getRange(L.weekFirst, 9, weekRows.length, 1).setNumberFormat('dd mmm yyyy');
+  sh.getRange(L.weekFirst, 13, weekRows.length, 2).setWrap(true);
+
+  // ---- every not-delivered topic of every course, with its reason (re-evaluates by itself)
+  sh.getRange(L.ovTitle, 1).setValue('Not delivered topics (planned date passed, not marked) - fill the Reason on the course tab').setFontWeight('bold').setFontSize(13);
+  sh.getRange(L.ovHead, 1, 1, 6).setValues([['Course', 'Week', 'Planned date', 'Topic', 'Status', 'Reason']]).setFontWeight('bold').setBackground('#eeeeee');
+  const lit = function (c) { return '{' + tabs.map(function (t) { return q_(t.getName()) + '!' + c + '2:' + c; }).join(';') + '}'; };
+  sh.getRange(L.ovFirst, 1).setValue('=IFERROR(CHOOSECOLS(FILTER({' + tabs.map(function (t) { return q_(t.getName()) + '!A2:I'; }).join(';') + '},' +
+    lit('C') + '<>"",' + lit('E') + '<>"Marked",' + lit('E') + '<>"Not on portal",' + lit('B') + '<TODAY()),7,1,2,3,5,9),"No overdue topics")');
+  sh.getRange(L.ovFirst, 3, 400, 1).setNumberFormat('dd mmm yyyy');
+
+  // ---- colours
+  const rule = function (rng, text, bg) {
+    return SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(text).setBackground(bg).setRanges([rng]).build();
+  };
+  const healthRng = sh.getRange(f, 16, T - f + 1, 1), statusRng = sh.getRange(L.weekFirst, 12, weekRows.length, 1);
+  const overdueRng = sh.getRange(f, 7, T - f + 1, 1), noReasonRng = sh.getRange(f, 14, T - f + 1, 1);
+  const weekOverdue = sh.getRange(L.weekFirst, 6, weekRows.length, 1);
+  sh.setConditionalFormatRules([
+    rule(healthRng, 'On track', '#d9ead3'), rule(healthRng, 'Watch', '#fff2cc'), rule(healthRng, 'Behind', '#f4cccc'),
+    rule(statusRng, 'Complete', '#d9ead3'), rule(statusRng, 'Not fully delivered', '#f4cccc'),
+    rule(statusRng, 'In progress', '#fff2cc'), rule(statusRng, 'Upcoming', '#eeeeee'),
+    SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0).setFontColor('#cc0000').setBold(true).setRanges([overdueRng, noReasonRng, weekOverdue]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND($F' + L.weekFirst + '>0,$N' + L.weekFirst + '="")')
+      .setBackground('#f4cccc').setRanges([sh.getRange(L.weekFirst, 14, weekRows.length, 1)]).build(),
+  ]);
+
+  // ---- widths
+  [260, 90, 100, 90, 90, 110, 110, 110, 110, 80, 80, 110, 360, 360, 120, 100].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
+  sh.setFrozenRows(2);
+
+  // ---- chart (cosmetic: a failure here must not stop the dashboard)
+  try {
+    const chart = sh.newChart().asColumnChart().setStacked().setNumHeaders(1)
+      .addRange(sh.getRange(L.sumHead, 1, tabs.length + 1, 1))
+      .addRange(sh.getRange(L.sumHead, 5, tabs.length + 1, 1))
+      .addRange(sh.getRange(L.sumHead, 7, tabs.length + 1, 1))
+      .addRange(sh.getRange(L.sumHead, 8, tabs.length + 1, 1))
+      .setPosition(L.chartTop, 1, 0, 0)
+      .setOption('title', 'Delivered vs not delivered, per course').setOption('width', 760).setOption('height', 320).build();
+    sh.insertChart(chart);
+  } catch (err) { console.log('chart skipped: ' + err); }
+
+  return 'Dashboard built: ' + tabs.length + ' course(s), ' + weekRows.length + ' week row(s).';
+}
+
+function buildDashboard() {
+  const msg = buildDashboard_(SpreadsheetApp.getActiveSpreadsheet());
+  try { SpreadsheetApp.getUi().alert('Dashboard', msg, SpreadsheetApp.getUi().ButtonSet.OK); } catch (err) { console.log(msg); }
+  return msg;
+}
+
 // ------------------------------------------------------------------ per-course permissions (sheet menu)
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('CPR').addItem('Apply course permissions', 'applyProtections').addToUi();
+  SpreadsheetApp.getUi().createMenu('CPR')
+    .addItem('Build / refresh dashboard', 'buildDashboard')
+    .addItem('Apply course permissions', 'applyProtections')
+    .addToUi();
 }
 
 function lockRange_(range, emails, description) {
@@ -292,27 +551,41 @@ function lockRange_(range, emails, description) {
 }
 
 /**
- * On every course tab: only the "Covered" column is editable by that course's faculty (FACULTY above);
- * every other column (and the header) is editable by you only. Safe to run again at any time.
+ * On every course tab only two columns are editable by that course's faculty (FACULTY above): "Covered" and "Reason".
+ * Everything else (and the header) is editable by you only. The Dashboard tab is locked to you too.
+ * Safe to run again at any time.
  */
 function applyProtections() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const lines = [];
+  const mine = function (p) { return String(p.getDescription()).indexOf('CPR:') === 0; };
   ss.getSheets().forEach(function (sh) {
     if (!isCourseSheet_(sh) || sh.getLastRow() < 2) return;
+    ensureReason_(sh);
     const id = String(sh.getRange(2, COL.BATCH).getValue());
     const faculty = (FACULTY[id] || []).filter(function (e) { return /@/.test(e); });
-    sh.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(function (p) {
-      if (String(p.getDescription()).indexOf('CPR:') === 0) p.remove();
-    });
+    sh.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(function (p) { if (mine(p)) p.remove(); });
     const max = sh.getMaxRows(), cols = sh.getMaxColumns();
-    lockRange_(sh.getRange(1, 1, max, COL.TOPIC), [], 'CPR: locked (owner only)');
-    lockRange_(sh.getRange(1, COL.COVERED, 1, 1), [], 'CPR: locked (owner only)');
-    lockRange_(sh.getRange(1, COL.STATUS, max, cols - COL.STATUS + 1), [], 'CPR: locked (owner only)');
+    const owner = 'CPR: locked (owner only)';
+    lockRange_(sh.getRange(1, 1, max, COL.TOPIC), [], owner);                                   // Week, Planned, Topic
+    lockRange_(sh.getRange(1, COL.COVERED, 1, 1), [], owner);                                   // Covered header
+    lockRange_(sh.getRange(1, COL.STATUS, max, COL.BATCH - COL.STATUS + 1), [], owner);          // Status .. BatchID
+    lockRange_(sh.getRange(1, COL.REASON, 1, 1), [], owner);                                    // Reason header
+    if (cols > COL.REASON) lockRange_(sh.getRange(1, COL.REASON + 1, max, cols - COL.REASON), [], owner);   // anything to the right
     lockRange_(sh.getRange(2, COL.COVERED, max - 1, 1), faculty, 'CPR: Covered column');
+    lockRange_(sh.getRange(2, COL.REASON, max - 1, 1), faculty, 'CPR: Reason column');
     lines.push(sh.getName() + ' (batch ' + id + '): ' +
-               (faculty.length ? faculty.join(', ') : 'NO faculty set in FACULTY - only you can tick Covered'));
+               (faculty.length ? faculty.join(', ') : 'NO faculty set in FACULTY - only you can edit Covered/Reason'));
   });
+  const dash = ss.getSheetByName(DASH);
+  if (dash) {
+    dash.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(function (p) { if (mine(p)) p.remove(); });
+    const p = dash.protect().setDescription('CPR: dashboard (owner only)');
+    p.addEditor(Session.getEffectiveUser());
+    p.removeEditors(p.getEditors());
+    if (p.canDomainEdit()) p.setDomainEdit(false);
+    lines.push(DASH + ': locked, you only');
+  }
   const msg = lines.length ? lines.join('\n') : 'No course tabs yet. Run "node pwtopics.js fetch" first.';
   try { SpreadsheetApp.getUi().alert('Course permissions applied', msg, SpreadsheetApp.getUi().ButtonSet.OK); }
   catch (err) { console.log(msg); }

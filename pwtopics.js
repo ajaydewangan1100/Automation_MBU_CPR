@@ -191,6 +191,7 @@ function printSync(resp) {
     else if (!r.tab) console.log(`  ${r.course}: nothing to add yet`);
     else console.log(`  ${r.tab}: +${r.added} new, ${r.updated} status change(s), ${r.missing} not on portal anymore (${r.total} rows)`);
   }
+  if (resp.dashboard) console.log(`Dashboard: ${resp.dashboard}`);
   console.log(`Sheet: ${resp.spreadsheet}  ${resp.url}`);
 }
 

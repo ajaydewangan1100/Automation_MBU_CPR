@@ -101,6 +101,10 @@ function unit() {
     g.call({ token: 'tok', action: 'sync', batches: [{ batchId: '1', course: 'Same Name', items: [item('Week 1', 'a'), item('Week 2', 'a2')] }] });
     return [g.ss.getSheets().length, tab(g.ss, 'Renamed').length];
   })(), [4, 2]);
+  const lay = g.run('dashLayout_')(2, 6);
+  eq('dashboard layout is consistent', [lay.sumFirst, lay.sumLast, lay.total, lay.weekFirst, lay.weekLast, lay.ovFirst - lay.weekLast],
+     [12, 13, 14, 14 + 2 + 18 + 2, 14 + 2 + 18 + 2 + 5, 3 + 2]);
+  eq('legacy 8-column header still recognised', g.run('isCourseSheet_')(g.ss.getSheetByName('Renamed')), true);
   eq('bad token rejected', g.call({ token: 'nope', action: 'read' }), { ok: false, error: 'forbidden' });
   eq('unknown action rejected', g.call({ token: 'tok', action: 'zzz' }).ok, false);
   eq('read returns rows of every course tab with occurrence', g.call({ token: 'tok', action: 'read' }).rows.map((x) => `${x.batchId}:${x.week}:${x.topic}:${x.occ}`).sort(),
@@ -258,23 +262,61 @@ async function e2e() {
   await cli(['fetch'], env);
   eq('renamed tab reused, no new tab', ss().getSheets().map((s) => s.getName()), ['Sheet1', 'Course A', 'My course B']);
 
+  // ---- 7b. Reason column exists on every course tab; an old 8-column tab is upgraded in place (no duplicate tab)
+  const shCA = ss().getSheetByName('Course A');
+  check('Reason header + dropdown on new tabs', shCA.getRange(1, 9).getValue() === 'Reason' && shCA.validation.has('2,9') && shCA.validation.has('500,9'));
+  shCA.getRange(1, 9).setValue('');   // pretend this tab was made by the older version
+  const tabsBefore = ss().getSheets().length;
+  await cli(['fetch'], env);
+  check('old tab upgraded with Reason, no duplicate tab', shCA.getRange(1, 9).getValue() === 'Reason' && ss().getSheets().length === tabsBefore);
+
+  // ---- 7c. Dashboard: not created by fetch; built from the menu; settings survive rebuilds; auto-refresh on new weeks
+  check('fetch does not create a Dashboard by itself', !ss().getSheetByName('Dashboard') && !/Dashboard:/.test(r.out));
+  const msg1 = holder.g.ctx.buildDashboard();
+  const dash = ss().getSheetByName('Dashboard');
+  check('Dashboard built as the FIRST tab', ss().getSheets()[0] === dash && /2 course\(s\)/.test(msg1), msg1);
+  eq('title + default settings', [dash.getRange('A1').getValue(), dash.getRange('C4').getValue(), dash.getRange('C5').getValue()], ['CPR Dashboard', 0, 0.1]);
+  dash.getRange('C4').setValue(2); dash.getRange('C5').setValue(0.3);
+  holder.g.ctx.buildDashboard();
+  eq('your two settings survive a rebuild', [ss().getSheetByName('Dashboard').getRange('C4').getValue(), ss().getSheetByName('Dashboard').getRange('C5').getValue()], [2, 0.3]);
+  const dcol = (c) => { const d = ss().getSheetByName('Dashboard'); const out = []; for (let i = 1; i <= d.getLastRow(); i++) out.push(d.getRange(i, c).getValue()); return out; };
+  const weekRowsNow = dcol(2).filter((v) => /^Week \d+$/.test(v)).length;
+  B[82].weeks.push({ name: 'Week 4', planned: istDate(0), topics: [{ t: 'N1' }] });   // a new week appears on the portal
+  r = await cli(['fetch'], env);
+  check('sync prints that the Dashboard was refreshed', /Dashboard: refreshed/.test(r.out), r.out);
+  eq('new week shows up as a new Dashboard row', dcol(2).filter((v) => /^Week \d+$/.test(v)).length, weekRowsNow + 1);
+  eq('settings still kept after the automatic rebuild', ss().getSheetByName('Dashboard').getRange('C4').getValue(), 2);
+  r = await cli(['fetch'], env);
+  check('no change on the portal -> no rebuild needed', !/Dashboard: refreshed/.test(r.out), r.out);
+  // a tab named Dashboard that this tool did not create is never overwritten
+  const foreign = loadCode('tok'); foreign.call({ token: 'tok', action: 'sync', batches: [{ batchId: '9', course: 'C9', items: [{ week: 'Week 1', topic: 't', status: 'Pending', planned: '2026-01-01' }] }] });
+  const fd = foreign.ss.insertSheet('Dashboard'); fd.getRange(1, 1).setValue('my own notes');
+  let msgF = ''; try { foreign.ctx.buildDashboard(); } catch (e) { msgF = e.message; }
+  check('foreign "Dashboard" tab refused, content kept', /not created by this tool/.test(msgF) && fd.getRange(1, 1).getValue() === 'my own notes', msgF);
+  const resF = foreign.call({ token: 'tok', action: 'sync', batches: [{ batchId: '9', course: 'C9', items: [{ week: 'Week 2', topic: 'u', status: 'Pending', planned: '2026-01-02' }] }] });
+  check('...and a failed refresh never breaks the sync itself', resF.ok === true && /NOT refreshed/.test(resF.dashboard || '') && resF.results[0].added === 1, resF);
+
   // ---- 8. permissions: only the course's faculty can tick Covered
   holder.g.run("FACULTY['82'] = ['fac.a@test']; FACULTY['83'] = ['fac.b1@test', 'fac.b2@test', 'not-an-email'];");
   holder.g.ctx.applyProtections();
   holder.g.ctx.applyProtections();   // idempotent
   for (const [name, who] of [['Course A', ['fac.a@test']], ['My course B', ['fac.b1@test', 'fac.b2@test']]]) {
     const sh = ss().getSheetByName(name), ps = sh.getProtections();
-    eq(`${name}: exactly 4 protections after running twice`, ps.length, 4);
-    const cov = ps.find((p) => p.desc === 'CPR: Covered column');
+    eq(`${name}: exactly 7 protections after running twice`, ps.length, 7);
+    const cov = ps.find((p) => p.desc === 'CPR: Covered column'), rea = ps.find((p) => p.desc === 'CPR: Reason column');
     eq(`${name}: Covered column editable only by its faculty`, [...cov.editors].sort(), who);
+    eq(`${name}: Reason column editable only by its faculty`, [...rea.editors].sort(), who);
     eq(`${name}: Covered range is D2:D${sh.maxRows}`, [cov.range.r, cov.range.c, cov.range.nr, cov.range.nc], [2, 4, sh.maxRows - 1, 1]);
-    check(`${name}: all other protections are owner-only`, ps.filter((p) => p !== cov).every((p) => p.editors.size === 0));
+    eq(`${name}: Reason range is I2:I${sh.maxRows}`, [rea.range.r, rea.range.c, rea.range.nr, rea.range.nc], [2, 9, sh.maxRows - 1, 1]);
+    check(`${name}: all other protections are owner-only`, ps.filter((p) => p !== cov && p !== rea).every((p) => p.editors.size === 0));
     // every cell of the grid is protected by exactly one range
     const hits = new Map();
     ps.forEach((p) => { for (let i = 0; i < p.range.nr; i++) for (let j = 0; j < p.range.nc; j++) { const k = `${p.range.r + i},${p.range.c + j}`; hits.set(k, (hits.get(k) || 0) + 1); } });
     check(`${name}: whole grid covered exactly once`, hits.size === sh.maxRows * sh.maxCols && [...hits.values()].every((n) => n === 1), { cells: hits.size });
   }
   // other tab's faculty is NOT an editor on this tab
+  const dashProt = ss().getSheetByName('Dashboard').getProtections('SHEET');
+  check('Dashboard tab locked to the owner (sheet-level protection, no other editors)', dashProt.length === 1 && dashProt[0].editors.size === 0, dashProt.length);
   check('faculty of A is not an editor anywhere on B', ![...ss().getSheetByName('My course B').getProtections().flatMap((p) => [...p.editors])].includes('fac.a@test'));
   check('menu alert mentions both tabs', /Course A \(batch 82\).*fac\.a@test/s.test(holder.g.sandbox.__alerts.join('\n')) && /My course B \(batch 83\)/.test(holder.g.sandbox.__alerts.join('\n')));
 

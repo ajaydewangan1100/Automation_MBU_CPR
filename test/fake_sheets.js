@@ -50,20 +50,32 @@ class Range {
 class Sheet {
   constructor(ss, name) {
     this.ss = ss; this.name = name; this.cells = new Map(); this.maxRows = 1000; this.maxCols = 26;
-    this.protections = []; this.formats = new Map(); this.validation = new Map(); this.frozen = 0;
+    this.protections = []; this.formats = new Map(); this.validation = new Map(); this.frozen = 0; this.charts = [];
     this.self = nop(this);
   }
   get(r, c) { if (r < 1 || c < 1 || r > this.maxRows || c > this.maxCols) throw new Error(`out of grid ${r},${c}`); const v = this.cells.get(`${r},${c}`); return v === undefined ? '' : v; }
   set(r, c, v) { if (r < 1 || c < 1 || r > this.maxRows || c > this.maxCols) throw new Error(`out of grid ${r},${c}`); this.cells.set(`${r},${c}`, v); }
   getName() { return this.name; }
-  getRange(r, c, nr = 1, nc = 1) { if (r + nr - 1 > this.maxRows || c + nc - 1 > this.maxCols) throw new Error('range outside grid'); return new Range(this, r, c, nr, nc).self; }
+  getRange(r, c, nr = 1, nc = 1) {
+    if (typeof r === 'string') {   // A1 notation: 'C4' or 'A1:B3'
+      const m = /^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(r);
+      const col = (L) => L.split('').reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0);
+      if (!m) throw new Error('bad A1 range ' + r);
+      const r1 = +m[2], c1 = col(m[1]), r2 = m[4] ? +m[4] : r1, c2 = m[3] ? col(m[3]) : c1;
+      [r, c, nr, nc] = [r1, c1, r2 - r1 + 1, c2 - c1 + 1];
+    }
+    if (r + nr - 1 > this.maxRows || c + nc - 1 > this.maxCols) throw new Error('range outside grid'); return new Range(this, r, c, nr, nc).self; }
   getLastRow() { let m = 0; for (const [k, v] of this.cells) if (v !== '') m = Math.max(m, +k.split(',')[0]); return m; }
   getLastColumn() { let m = 0; for (const [k, v] of this.cells) if (v !== '') m = Math.max(m, +k.split(',')[1]); return m; }
   getMaxRows() { return this.maxRows; }
   getMaxColumns() { return this.maxCols; }
   insertRowsAfter(after, n) { if (after !== this.maxRows) throw new Error('fake: only appending rows supported'); this.maxRows += n; }
   setFrozenRows(n) { this.frozen = n; }
-  getProtections() { return this.protections.slice(); }
+  getProtections(type) { return this.protections.filter((p) => (type === 'SHEET' ? p.sheetLevel : !p.sheetLevel)); }
+  getCharts() { return this.charts; }
+  removeChart(c) { this.charts = this.charts.filter((x) => x !== c); }
+  insertChart(c) { this.charts.push(c); }
+  protect() { const p = new Protection(this, { r: 1, c: 1, nr: this.maxRows, nc: this.maxCols, sheetLevel: true }); p.sheetLevel = true; this.protections.push(p); return p; }
   clear() { this.cells.clear(); this.formats.clear(); this.validation.clear(); return this.self; }
 }
 
@@ -71,7 +83,7 @@ class Spreadsheet {
   constructor() { this.sheets = [new Sheet(this, 'Sheet1').self]; }
   getSheets() { return this.sheets.slice(); }
   getSheetByName(n) { return this.sheets.find((s) => s.name === n) || null; }
-  insertSheet(n) { if (this.getSheetByName(n)) throw new Error('duplicate sheet name ' + n); const s = new Sheet(this, n).self; this.sheets.push(s); return s; }
+  insertSheet(n, idx) { if (this.getSheetByName(n)) throw new Error('duplicate sheet name ' + n); const s = new Sheet(this, n).self; if (idx === undefined) this.sheets.push(s); else this.sheets.splice(idx, 0, s); return s; }
   getName() { return 'MBU CPR'; }
   getUrl() { return 'https://docs.google.com/spreadsheets/d/FAKE/edit'; }
   getSpreadsheetTimeZone() { return 'Asia/Kolkata'; }

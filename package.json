@@ -8,10 +8,13 @@
   "scripts": {
     "fetch": "node pwtopics.js fetch",
     "mark": "node pwtopics.js mark",
-    "test": "node test/run.js",
+    "test": "node test/run.js && node test/formulas.js",
     "setup": "npx playwright install chromium"
   },
   "dependencies": {
     "playwright": "^1.49.0"
+  },
+  "devDependencies": {
+    "hyperformula": "^2.7.1"
   }
 }
