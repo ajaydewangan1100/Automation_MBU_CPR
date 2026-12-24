@@ -101,9 +101,11 @@ function unit() {
     g.call({ token: 'tok', action: 'sync', batches: [{ batchId: '1', course: 'Same Name', items: [item('Week 1', 'a'), item('Week 2', 'a2')] }] });
     return [g.ss.getSheets().length, tab(g.ss, 'Renamed').length];
   })(), [4, 2]);
-  const lay = g.run('dashLayout_')(2, 6);
+  const lay = g.run('dashLayout_')(2, 6, 4);
   eq('dashboard layout is consistent', [lay.sumFirst, lay.sumLast, lay.total, lay.weekFirst, lay.weekLast, lay.ovFirst - lay.weekLast],
-     [12, 13, 14, 14 + 2 + 18 + 2, 14 + 2 + 18 + 2 + 5, 3 + 2]);
+     [12, 13, 14, 1056, 1061, -1009]);
+  eq('dashboard blocks top to bottom: matrix, detail, overdue list, data table', [lay.matHead, lay.matFirst, lay.matLast, lay.detSel, lay.detFirst, lay.detLast, lay.ovFirst, lay.weekTitle],
+     [36, 37, 38, 42, 44, 47, 52, 1054]);
   eq('legacy 8-column header still recognised', g.run('isCourseSheet_')(g.ss.getSheetByName('Renamed')), true);
   eq('bad token rejected', g.call({ token: 'nope', action: 'read' }), { ok: false, error: 'forbidden' });
   eq('unknown action rejected', g.call({ token: 'tok', action: 'zzz' }).ok, false);
@@ -279,6 +281,16 @@ async function e2e() {
   dash.getRange('C4').setValue(2); dash.getRange('C5').setValue(0.3);
   holder.g.ctx.buildDashboard();
   eq('your two settings survive a rebuild', [ss().getSheetByName('Dashboard').getRange('C4').getValue(), ss().getSheetByName('Dashboard').getRange('C5').getValue()], [2, 0.3]);
+  const cname = holder.g.ctx.courseTabs_(ss()).map((t) => String(t.getRange(2, 7).getValue()));
+  const dcol0 = (c) => { const d = ss().getSheetByName('Dashboard'); const out = []; for (let i = 1; i <= d.getLastRow(); i++) out.push(d.getRange(i, c).getValue()); return out; };
+  const detRow = () => dcol0(1).findIndex((v) => String(v).indexOf('Course detail') === 0) + 2;
+  eq('detail dropdown defaults to the first course', ss().getSheetByName('Dashboard').getRange(detRow(), 1).getValue(), cname[0]);
+  ss().getSheetByName('Dashboard').getRange(detRow(), 1).setValue(cname[1]);
+  holder.g.ctx.buildDashboard();
+  eq('picked course survives a rebuild', ss().getSheetByName('Dashboard').getRange(detRow(), 1).getValue(), cname[1]);
+  ss().getSheetByName('Dashboard').getRange(detRow(), 1).setValue('Gone course');
+  holder.g.ctx.buildDashboard();
+  eq('an unknown pick falls back to the first course', ss().getSheetByName('Dashboard').getRange(detRow(), 1).getValue(), cname[0]);
   const dcol = (c) => { const d = ss().getSheetByName('Dashboard'); const out = []; for (let i = 1; i <= d.getLastRow(); i++) out.push(d.getRange(i, c).getValue()); return out; };
   const weekRowsNow = dcol(2).filter((v) => /^Week \d+$/.test(v)).length;
   B[82].weeks.push({ name: 'Week 4', planned: istDate(0), topics: [{ t: 'N1' }] });   // a new week appears on the portal

@@ -160,11 +160,13 @@ It is rebuilt automatically after a `fetch` that adds new weeks or a new course 
 
 **Settings (top of the tab):** `C4` grace days (default 0): a topic counts as *on time* if marked within this many days after its planned date. `C5` risk share (default 10%): a course is **Behind** when overdue topics exceed this share of due topics, **Watch** when it has any overdue, else **On track**.
 
-**What it shows**
-1. **KPI tiles**: courses, topics due, delivered %, overdue, overdue without a reason.
-2. **Per-course summary**: weeks, topics due, delivered, delivered %, overdue, due today, upcoming, on time, late, average delay (days), overdue with / without a reason, last delivered, health. Plus a total row and a stacked chart.
-3. **Week by week, every course**: week, planned date, topics planned, delivered, not delivered, pending, delivered %, last delivered on, on time / late, status, **the not-delivered topics and their reasons**.
-4. **Overdue list**: every overdue topic across all courses with its week, date, status and reason (spills automatically; shows "No overdue topics" when empty).
+**What it shows (top to bottom)**
+1. **KPI tiles**: courses, topics due, delivered %, overdue, overdue with a reason, on time, late.
+2. **Per-course summary** (one row per course) with a total row and a stacked chart.
+3. **Week matrix**: one row per course, one column per week (Week 1, Week 2, ...). Each cell is the % of that week's due topics delivered: green = all, yellow = partly, red = nothing, blank = no such week / nothing due yet. 20 courses x 20 weeks is a 20 x 20 grid you read at a glance; a new week simply adds a column.
+4. **Course detail**: pick a course in the yellow dropdown and see its weeks, **newest week first**, with planned date, delivered / not delivered, status, the not-delivered topics and the reasons. Your pick is kept when the Dashboard rebuilds.
+5. **Not delivered list**: every overdue topic across all courses with week, date, status and reason (shows "No overdue topics" when empty).
+6. **Data table** (bottom): every week of every course, one coloured block per course. The detail view and the summary read from it; you normally never need to look at it.
 
 **Definitions.** *Due* = planned date has arrived (today IST counts). *Delivered* = Status `Marked`. *Overdue* = due, not marked, not `Not on portal`. *Late* = marked after the planned date plus grace. Topics with Status `Not on portal` are excluded from everything.
 

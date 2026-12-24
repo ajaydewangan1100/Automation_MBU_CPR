@@ -53,12 +53,12 @@ check('B3 flagged Not on portal', tab('Course A').getRange(7, 5).getValue(), 'No
 
 g.run('buildDashboard_')(g.ss);
 const dash = tab('Dashboard');
-const L = g.run('dashLayout_')(2, 6);
+const L = g.run('dashLayout_')(2, 6, 4);
 
 // ---------------- feed everything to HyperFormula
 const isDate = (v) => Object.prototype.toString.call(v) === '[object Date]';
 const toSerial = (d) => (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) - Date.UTC(1899, 11, 30)) / 86400000;
-const UNSUPPORTED = /TEXTJOIN|UNIQUE|CHOOSECOLS|VSTACK|\{|TEXT\(/;   // evaluated by Google Sheets only
+const UNSUPPORTED = /TEXTJOIN|UNIQUE|CHOOSECOLS|VSTACK|SORT\(|\{|TEXT\(/;   // evaluated by Google Sheets only
 const skipped = [];
 function grid(sh, isDash) {
   const R = sh.getLastRow(), C = Math.max(sh.getLastColumn(), 1), out = [];
@@ -133,6 +133,28 @@ expectReasons.forEach((want, i) => {
   check('overdue list: nothing marked / future / removed leaks in', a.length + b.length, 5);
 }
 
+// ---------------- 3c. week matrix (course x week) and course detail
+expect('matrix header', row(L.matHead, 5), ['Course', 'Week 1', 'Week 2', 'Week 3', 'Week 4']);
+expect('matrix Course A', row(L.matFirst, 5), ['Course A', 2 / 3, 0.5, 0, '']);          // W3: C1 due today, not delivered -> 0%; W4 nothing due -> blank
+expect('matrix Course B', row(L.matFirst + 1, 5), ['Course B', 1, 0, '', '']);           // B has no Week 3 / 4 -> blank
+check('matrix has no cells beyond the last week', val(L.matFirst, 6), '');
+{
+  const det = skipped.find((x) => x.r === L.detFirst && x.c === 1);
+  check('course detail formula exists at the first detail row', !!det, true);
+  const e1 = L.weekFirst, e2 = L.weekLast;
+  check('course detail = SORT(FILTER(data table, course = picked cell), planned date, newest first)',
+    det.f, `=IFERROR(SORT(FILTER($A$${e1}:$N$${e2},$A$${e1}:$A$${e2}=$A$${L.detSel}),3,FALSE),"Pick a course in the yellow cell")`);
+  check('detail dropdown defaults to the first course', dash.cells.get(`${L.detSel},1`), 'Course A');
+  check('detail block reserves a row for every week of the longest course', L.detLast - L.detFirst + 1, 4);
+  check('blocks do not overlap and run top to bottom',
+    [L.total < L.chartTop, L.chartTop + 18 <= L.matTitle, L.matLast < L.detTitle, L.detLast < L.ovTitle, L.ovFirst + 1000 < L.weekTitle].every(Boolean), true);
+  // simulate the detail query on the engine rows: newest planned date first, only the picked course
+  const eng = []; for (let i = 0; i < 6; i++) eng.push({ course: val(L.weekFirst + i, 1), week: val(L.weekFirst + i, 2), date: val(L.weekFirst + i, 3) });
+  const picked = eng.filter((x) => x.course === 'Course A').sort((a, b) => b.date - a.date).map((x) => x.week);
+  check('detail order for Course A = newest week first', picked.join(), 'Week 4,Week 3,Week 2,Week 1');
+  check('data table keeps every course block contiguous', eng.map((x) => x.course).join(), 'Course A,Course A,Course A,Course A,Course B,Course B');
+}
+
 // ---------------- 4. settings move the results (grace days, risk threshold)
 hf.setCellContents({ sheet: D, row: 3, col: 2 }, [[2]]);      // C4 grace = 2 days: A2 (2 days late) is now on time
 check('grace 2: Course A on time', val(L.sumFirst, 10), 3); check('grace 2: Course A late', val(L.sumFirst, 11), 0);
@@ -164,7 +186,7 @@ const all = []; for (const [k, c] of dash.cells) if (typeof c === 'string' && c[
 check('every formula has balanced (), {}, quotes', all.filter((f) => !balanced(f)).length, 0);
 check('no formula contains undefined/null/NaN', all.filter((f) => /undefined|null|NaN/.test(f)).length, 0);
 check('every sheet reference points to an existing tab', all.flatMap((f) => [...f.matchAll(/'((?:[^']|'')+)'!/g)].map((m) => m[1].replace(/''/g, "'"))).filter((n) => !names.has(n)).length, 0);
-check('Google-only formulas present: 6 week rows x 2 (topics, reasons) + 1 overdue list + 1 header = 14', skipped.length, 14);
+check('Google-only formulas present: 6 week rows x 2 (topics, reasons) + 1 overdue list + 1 header + 1 course detail = 15', skipped.length, 15);
 const ovl = skipped.find((s) => /CHOOSECOLS/.test(s.f));
 check('overdue list is at the first list row, col A, with the 6 expected columns', [ovl.r, ovl.c, /,7,1,2,3,5,9\)/.test(ovl.f)].join(), [L.ovFirst, 1, true].join());
 check('overdue list stacks both course tabs with matching ranges', /\{'Course A'!A2:I;'Course B'!A2:I\}/.test(ovl.f) && /\{'Course A'!C2:C;'Course B'!C2:C\}<>""/.test(ovl.f), true);
