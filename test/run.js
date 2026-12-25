@@ -102,10 +102,9 @@ function unit() {
     return [g.ss.getSheets().length, tab(g.ss, 'Renamed').length];
   })(), [4, 2]);
   const lay = g.run('dashLayout_')(2, 6, 4);
-  eq('dashboard layout is consistent', [lay.sumFirst, lay.sumLast, lay.total, lay.weekFirst, lay.weekLast, lay.ovFirst - lay.weekLast],
-     [12, 13, 14, 1056, 1061, -1009]);
-  eq('dashboard blocks top to bottom: matrix, detail, overdue list, data table', [lay.matHead, lay.matFirst, lay.matLast, lay.detSel, lay.detFirst, lay.detLast, lay.ovFirst, lay.weekTitle],
-     [36, 37, 38, 42, 44, 47, 52, 1054]);
+  eq('dashboard layout is consistent', [lay.kpiVal, lay.sumFirst, lay.sumLast, lay.total, lay.weekFirst, lay.weekLast], [5, 9, 10, 11, 49, 54]);
+  eq('dashboard blocks top to bottom: matrix, detail, data table', [lay.matHead, lay.matFirst, lay.matLast, lay.detSel, lay.detFirst, lay.detLast, lay.weekTitle],
+     [33, 34, 35, 39, 41, 44, 47]);
   eq('legacy 8-column header still recognised', g.run('isCourseSheet_')(g.ss.getSheetByName('Renamed')), true);
   eq('bad token rejected', g.call({ token: 'nope', action: 'read' }), { ok: false, error: 'forbidden' });
   eq('unknown action rejected', g.call({ token: 'tok', action: 'zzz' }).ok, false);
@@ -277,10 +276,11 @@ async function e2e() {
   const msg1 = holder.g.ctx.buildDashboard();
   const dash = ss().getSheetByName('Dashboard');
   check('Dashboard built as the FIRST tab', ss().getSheets()[0] === dash && /2 course\(s\)/.test(msg1), msg1);
-  eq('title + default settings', [dash.getRange('A1').getValue(), dash.getRange('C4').getValue(), dash.getRange('C5').getValue()], ['CPR Dashboard', 0, 0.1]);
-  dash.getRange('C4').setValue(2); dash.getRange('C5').setValue(0.3);
+  { const d = ss().getSheetByName('Dashboard'); const all = [...d.cells.values()].filter((v) => typeof v === 'string');
+    eq('title, KPI header on row 4, no settings / overdue-list / removed columns', [d.getRange('A1').getValue(), d.getRange('A4').getValue(),
+      all.some((v) => /ON TIME|flagged "Behind"|Not delivered topics \(planned|Avg delay|Due today|Upcoming \(pending\)|Overdue|Last delivered|Late/.test(v))], ['CPR Dashboard', 'Courses', false]); }
   holder.g.ctx.buildDashboard();
-  eq('your two settings survive a rebuild', [ss().getSheetByName('Dashboard').getRange('C4').getValue(), ss().getSheetByName('Dashboard').getRange('C5').getValue()], [2, 0.3]);
+  check('rebuilding twice is harmless', ss().getSheets().filter((x) => x.getName() === 'Dashboard').length === 1);
   const cname = holder.g.ctx.courseTabs_(ss()).map((t) => String(t.getRange(2, 7).getValue()));
   const dcol0 = (c) => { const d = ss().getSheetByName('Dashboard'); const out = []; for (let i = 1; i <= d.getLastRow(); i++) out.push(d.getRange(i, c).getValue()); return out; };
   const detRow = () => dcol0(1).findIndex((v) => String(v).indexOf('Course detail') === 0) + 2;
@@ -297,7 +297,6 @@ async function e2e() {
   r = await cli(['fetch'], env);
   check('sync prints that the Dashboard was refreshed', /Dashboard: refreshed/.test(r.out), r.out);
   eq('new week shows up as a new Dashboard row', dcol(2).filter((v) => /^Week \d+$/.test(v)).length, weekRowsNow + 1);
-  eq('settings still kept after the automatic rebuild', ss().getSheetByName('Dashboard').getRange('C4').getValue(), 2);
   r = await cli(['fetch'], env);
   check('no change on the portal -> no rebuild needed', !/Dashboard: refreshed/.test(r.out), r.out);
   // a tab named Dashboard that this tool did not create is never overwritten

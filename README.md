@@ -154,23 +154,20 @@ The tool only ever **ticks** topics; it never unticks anything on the portal.
 
 ## The Dashboard tab (one extra tab, all formulas)
 
-Build it once: menu **CPR -> Build / refresh dashboard**. It reads only the course tabs, so it needs no other data entry. Anything you type in the **Reason** column of a course tab shows up on the Dashboard straight away.
+Build it once: menu **CPR -> Build / refresh dashboard**. It reads only the course tabs, so it needs no other data entry. A Reason typed on a course tab, a tick, or a `mark` shows up on the Dashboard straight away.
 
-It is rebuilt automatically after a `fetch` that adds new weeks or a new course tab (the CLI prints `Dashboard: refreshed`). Run the menu item again only if you added a tab by hand. Your two settings below survive a rebuild. If a tab called `Dashboard` already exists that this tool did not create, it is left alone and you are told to rename it.
-
-**Settings (top of the tab):** `C4` grace days (default 0): a topic counts as *on time* if marked within this many days after its planned date. `C5` risk share (default 10%): a course is **Behind** when overdue topics exceed this share of due topics, **Watch** when it has any overdue, else **On track**.
+It is rebuilt automatically after a `fetch` that adds new weeks or a new course tab (the CLI prints `Dashboard: refreshed`). Run the menu item yourself only if you added a tab by hand. If a tab called `Dashboard` already exists that this tool did not create, it is left alone and you are told to rename it. The only thing you ever pick on it is the course in the detail dropdown (kept across rebuilds).
 
 **What it shows (top to bottom)**
-1. **KPI tiles**: courses, topics due, delivered %, overdue, overdue with a reason, on time, late.
-2. **Per-course summary** (one row per course) with a total row and a stacked chart.
-3. **Week matrix**: one row per course, one column per week (Week 1, Week 2, ...). Each cell is the % of that week's due topics delivered: green = all, yellow = partly, red = nothing, blank = no such week / nothing due yet. 20 courses x 20 weeks is a 20 x 20 grid you read at a glance; a new week simply adds a column.
-4. **Course detail**: pick a course in the yellow dropdown and see its weeks, **newest week first**, with planned date, delivered / not delivered, status, the not-delivered topics and the reasons. Your pick is kept when the Dashboard rebuilds.
-5. **Not delivered list**: every overdue topic across all courses with week, date, status and reason (shows "No overdue topics" when empty).
-6. **Data table** (bottom): every week of every course, one coloured block per course. The detail view and the summary read from it; you normally never need to look at it.
+1. **Tiles**: courses, topics due, delivered, delivered %, not delivered, not delivered %.
+2. **Course summary**, one row per course plus a total: weeks, topics due, delivered, delivered %, not delivered, not delivered %, health. A stacked chart below it.
+3. **Week matrix**: one row per course, one column per week. Each cell is the % of that week's due topics delivered: green = all, yellow = partly, red = nothing, blank = no such week / nothing due yet. A new week simply adds a column.
+4. **Course detail**: pick a course in the yellow dropdown and see its weeks, **newest first**, with planned date, delivered / not delivered, status, the not-delivered topics and their reasons.
+5. **Data table** (bottom): every week of every course, one shaded block per course. The views above read from it.
 
-**Definitions.** *Due* = planned date has arrived (today IST counts). *Delivered* = Status `Marked`. *Overdue* = due, not marked, not `Not on portal`. *Late* = marked after the planned date plus grace. Topics with Status `Not on portal` are excluded from everything.
+**Definitions.** *Due* = planned date is today or earlier (topics `Not on portal` never count). *Delivered* = Status `Marked`. *Not delivered* = due and not marked, so delivered + not delivered = due; a class planned for today counts as not delivered until it is ticked. *Health*: `On track` = nothing undelivered, `Watch` = up to 10% of due topics undelivered, `Behind` = more than 10%.
 
-Extra ideas that need no new tab: a pivot or `QUERY` over the course tabs grouped by **Reason** (which reason loses most classes), or by week for trends. Group by **BatchID** (column H) to stay rename-proof.
+Extra ideas that need no new tab: a pivot or `QUERY` over the course tabs grouped by **Reason** (which reason loses most classes). Group by **BatchID** (column H) to stay rename-proof.
 
 ## Updating the tool
 ```
