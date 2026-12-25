@@ -339,7 +339,7 @@ function dashSummaryRow_(tab, r, wk) {   // wk = absolute range of the data tabl
   ];
 }
 
-// one row of the data table (11 columns A..K); the week label is in column B of row r
+// one row of the data table (10 columns A..J); the week label is in column B of row r
 function dashWeekRow_(tab, r) {
   const k = colRanges_(tab), q = q_(tab);
   const wkEq = k.A + ',$B' + r;
@@ -354,13 +354,12 @@ function dashWeekRow_(tab, r) {
     '=D' + r + '-E' + r + '-F' + r,
     '=IF(D' + r + '=0,"",E' + r + '/D' + r + ')',
     '=IF(D' + r + '=0,"",IF(E' + r + '=D' + r + ',"Complete",IF(F' + r + '>0,"Not fully delivered",IF(C' + r + '>TODAY(),"Upcoming","In progress"))))',
-    '=IF(F' + r + '=0,"",IFERROR(TEXTJOIN(" | ",TRUE,FILTER(' + k.C + ',' + notDone + ',' + k.C + '<>"")),""))',
     '=IF(F' + r + '=0,"",IFERROR(TEXTJOIN("; ",TRUE,UNIQUE(FILTER(' + k.I + ',' + notDone + ',' + k.I + '<>""))),""))',
   ];
 }
-const DATA_COLS = 11;
+const DATA_COLS = 10;
 const WEEK_HEADERS = ['Course', 'Week', 'Planned date', 'Topics planned', 'Delivered', 'Not delivered', 'Not due yet', 'Delivered %', 'Status',
-                      'Not delivered topics', 'Reasons given (Reason column)'];
+                      'Reasons given (Reason column)'];
 
 // Pure layout calculation (unit-tested): where every block of the Dashboard goes (top to bottom).
 //   KPI tiles -> course summary -> chart -> week matrix (course x week) -> course detail (dropdown, newest week first) -> data table
@@ -496,12 +495,12 @@ function buildDashboard_(ss) {
   sh.getRange(L.detSel, 1).setValue(names.indexOf(picked) >= 0 ? picked : names[0]).setBackground('#fff2cc').setFontWeight('bold')
     .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(names, true).setAllowInvalid(false).build());
   sh.getRange(L.detHead, 1, 1, DATA_COLS).setValues([WEEK_HEADERS]).setFontWeight('bold').setBackground('#eeeeee').setWrap(true);
-  const engA = '$A$' + L.weekFirst + ':$K$' + L.weekLast, engCourse = '$A$' + L.weekFirst + ':$A$' + L.weekLast;
+  const engA = '$A$' + L.weekFirst + ':$J$' + L.weekLast, engCourse = '$A$' + L.weekFirst + ':$A$' + L.weekLast;
   sh.getRange(L.detFirst, 1).setValue('=IFERROR(SORT(FILTER(' + engA + ',' + engCourse + '=$A$' + L.detSel + '),3,FALSE),"Pick a course in the yellow cell")');
   const detN = L.detLast - L.detFirst + 1;
   sh.getRange(L.detFirst, 3, detN, 1).setNumberFormat('dd mmm yyyy');
   sh.getRange(L.detFirst, 8, detN, 1).setNumberFormat('0%');
-  sh.getRange(L.detFirst, 10, detN, 2).setWrap(true);
+  sh.getRange(L.detFirst, 10, detN, 1).setWrap(true);
 
   // ---- data table (every course, every week synced so far): the views above read from it
   sh.getRange(L.weekTitle, 1).setValue('Data table: every week of every course (the views above are built from this, one block per course)').setFontWeight('bold').setFontSize(13);
@@ -518,7 +517,7 @@ function buildDashboard_(ss) {
   sh.getRange(L.weekFirst, 1, weekRows.length, DATA_COLS).setValues(weekRows);
   sh.getRange(L.weekFirst, 3, weekRows.length, 1).setNumberFormat('dd mmm yyyy');
   sh.getRange(L.weekFirst, 8, weekRows.length, 1).setNumberFormat('0%');
-  sh.getRange(L.weekFirst, 10, weekRows.length, 2).setWrap(true);
+  sh.getRange(L.weekFirst, 10, weekRows.length, 1).setWrap(true);
   let at = L.weekFirst;   // a line above each course block
   weeks.forEach(function (w) { if (w.length) sh.getRange(at, 1, w.length, DATA_COLS).setBorder(true, false, false, false, false, false); at += w.length; });
 
@@ -541,14 +540,14 @@ function buildDashboard_(ss) {
     rule(statusRng, 'Complete', '#d9ead3'), rule(statusRng, 'Not fully delivered', '#f4cccc'),
     rule(statusRng, 'In progress', '#fff2cc'), rule(statusRng, 'Upcoming', '#eeeeee'),
     SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0).setFontColor('#cc0000').setBold(true).setRanges(notDelRng).build(),
-    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND($F' + L.weekFirst + '>0,$K' + L.weekFirst + '="")')
-      .setBackground('#f4cccc').setRanges([sh.getRange(L.weekFirst, 11, weekRows.length, 1)]).build(),
-    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND($F' + L.detFirst + '>0,$K' + L.detFirst + '="")')
-      .setBackground('#f4cccc').setRanges([sh.getRange(L.detFirst, 11, detN, 1)]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND($F' + L.weekFirst + '>0,$J' + L.weekFirst + '="")')
+      .setBackground('#f4cccc').setRanges([sh.getRange(L.weekFirst, 10, weekRows.length, 1)]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND($F' + L.detFirst + '>0,$J' + L.detFirst + '="")')
+      .setBackground('#f4cccc').setRanges([sh.getRange(L.detFirst, 10, detN, 1)]).build(),
   ]);
 
   // ---- widths
-  [260, 90, 100, 90, 90, 110, 110, 110, 120, 360, 360].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
+  [260, 90, 100, 90, 90, 110, 110, 110, 120, 360].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
   sh.setFrozenRows(2);
 
   // ---- chart (cosmetic: a failure here must not stop the dashboard)

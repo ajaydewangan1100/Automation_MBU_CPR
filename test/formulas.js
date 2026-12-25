@@ -111,14 +111,9 @@ const bound = (f) => f.replace(/\$([A-Z])\$2:\$\1(?![\w$])/g, (m, c) => `$${c}$2
 const rowsOf = (v) => (Array.isArray(v) ? v : (v && v.message ? [] : [[v]]));   // an error (#N/A) means "no matching rows"
 const filt = (f) => rowsOf(hf.calculateFormula("=" + bound(f), D));
 const skipAt = (r, c) => skipped.find((x) => x.r === r && x.c === c).f;
-const expectTopics = [['A3'], ['B2'], ['C1'], [], [], ['Y1', 'Y2', 'Y3']];
 const expectReasons = [['Holiday'], [], [], [], [], ['Class rescheduled', 'Mentor unavailable']];
-expectTopics.forEach((want, i) => {
-  const f = skipAt(L.weekFirst + i, 10).match(/TRUE,(FILTER\(.*\))\),""\)\)$/)[1];
-  check(`week row ${i + 1}: not-delivered topics selected`, JSON.stringify(filt(f).map((x) => x[0])), JSON.stringify(want));
-});
 expectReasons.forEach((want, i) => {
-  const f = skipAt(L.weekFirst + i, 11).match(/UNIQUE\((FILTER\(.*\))\)\),""\)\)$/)[1];
+  const f = skipAt(L.weekFirst + i, 10).match(/UNIQUE\((FILTER\(.*\))\)\),""\)\)$/)[1];
   const got = [...new Set(filt(f).map((x) => x[0]))];   // UNIQUE() done here
   check(`week row ${i + 1}: reasons selected`, JSON.stringify(got), JSON.stringify(want));
 });
@@ -132,7 +127,7 @@ check('matrix has no cells beyond the last week', val(L.matFirst, 6), '');
   check('course detail formula exists at the first detail row', !!det, true);
   const e1 = L.weekFirst, e2 = L.weekLast;
   check('course detail = SORT(FILTER(data table, course = picked cell), planned date, newest first)',
-    det.f, `=IFERROR(SORT(FILTER($A$${e1}:$K$${e2},$A$${e1}:$A$${e2}=$A$${L.detSel}),3,FALSE),"Pick a course in the yellow cell")`);
+    det.f, `=IFERROR(SORT(FILTER($A$${e1}:$J$${e2},$A$${e1}:$A$${e2}=$A$${L.detSel}),3,FALSE),"Pick a course in the yellow cell")`);
   check('detail dropdown defaults to the first course', dash.cells.get(`${L.detSel},1`), 'Course A');
   check('detail block reserves a row for every week of the longest course', L.detLast - L.detFirst + 1, 4);
   check('blocks do not overlap and run top to bottom',
@@ -169,8 +164,8 @@ const all = []; for (const [k, c] of dash.cells) if (typeof c === 'string' && c[
 check('every formula has balanced (), {}, quotes', all.filter((f) => !balanced(f)).length, 0);
 check('no formula contains undefined/null/NaN', all.filter((f) => /undefined|null|NaN/.test(f)).length, 0);
 check('every sheet reference points to an existing tab', all.flatMap((f) => [...f.matchAll(/'((?:[^']|'')+)'!/g)].map((m) => m[1].replace(/''/g, "'"))).filter((n) => !names.has(n)).length, 0);
-check('Google-only formulas present: 6 week rows x 2 (topics, reasons) + 1 header + 1 course detail = 14', skipped.length, 14);
-const reasonF = skipped.find((s) => s.r === L.weekFirst && s.c === 11).f;
+check('Google-only formulas present: 6 week rows (reasons) + 1 header + 1 course detail = 8', skipped.length, 8);
+const reasonF = skipped.find((s) => s.r === L.weekFirst && s.c === 10).f;
 check('reasons formula = TEXTJOIN(UNIQUE(FILTER(Reason col, week, not delivered, past date, reason given)))',
   /TEXTJOIN\("; ",TRUE,UNIQUE\(FILTER\('Course A'!\$I\$2:\$I,'Course A'!\$A\$2:\$A=\$B\d+,'Course A'!\$E\$2:\$E<>"Marked",'Course A'!\$E\$2:\$E<>"Not on portal",'Course A'!\$B\$2:\$B<=TODAY\(\),'Course A'!\$I\$2:\$I<>""\)\)\)/.test(reasonF), true);
 

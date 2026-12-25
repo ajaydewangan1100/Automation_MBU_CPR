@@ -162,7 +162,7 @@ It is rebuilt automatically after a `fetch` that adds new weeks or a new course 
 1. **Tiles**: courses, topics due, delivered, delivered %, not delivered, not delivered %.
 2. **Course summary**, one row per course plus a total: weeks, topics due, delivered, delivered %, not delivered, not delivered %, health. A stacked chart below it.
 3. **Week matrix**: one row per course, one column per week. Each cell is the % of that week's due topics delivered: green = all, yellow = partly, red = nothing, blank = no such week / nothing due yet. A new week simply adds a column.
-4. **Course detail**: pick a course in the yellow dropdown and see its weeks, **newest first**, with planned date, delivered / not delivered, status, the not-delivered topics and their reasons.
+4. **Course detail**: pick a course in the yellow dropdown and see its weeks, **newest first**, with planned date, delivered / not delivered, status and the reasons given.
 5. **Data table** (bottom): every week of every course, one shaded block per course. The views above read from it.
 
 **Definitions.** *Due* = planned date is today or earlier (topics `Not on portal` never count). *Delivered* = Status `Marked`. *Not delivered* = due and not marked, so delivered + not delivered = due; a class planned for today counts as not delivered until it is ticked. *Health*: `On track` = nothing undelivered, `Watch` = up to 10% of due topics undelivered, `Behind` = more than 10%.
