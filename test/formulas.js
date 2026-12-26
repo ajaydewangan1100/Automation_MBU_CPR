@@ -102,7 +102,7 @@ const wk = (i) => row(L.weekFirst + i, 9);
 expect('A Week 1', wk(0), ['Course A', 'Week 1', serial(-14), 3, 2, 1, 0, 2 / 3, 'Not fully delivered']);
 expect('A Week 2', wk(1), ['Course A', 'Week 2', serial(-3), 2, 1, 1, 0, 0.5, 'Not fully delivered']);
 expect('A Week 3', wk(2), ['Course A', 'Week 3', serial(0), 1, 0, 1, 0, 0, 'Not fully delivered']);   // C1 is due today and not ticked yet
-expect('A Week 4', wk(3), ['Course A', 'Week 4', serial(7), 1, 0, 0, 1, 0, 'Upcoming']);
+expect('A Week 4', wk(3), ['Course A', 'Week 4', serial(7), 1, 0, 0, 1, '', 'Upcoming']);   // nothing due yet -> no percentage
 expect('B Week 1', wk(4), ['Course B', 'Week 1', serial(-5), 2, 2, 0, 0, 1, 'Complete']);
 expect('B Week 2', wk(5), ['Course B', 'Week 2', serial(-1), 3, 0, 3, 0, 0, 'Not fully delivered']);
 
@@ -131,12 +131,39 @@ check('matrix has no cells beyond the last week', val(L.matFirst, 6), '');
   check('detail dropdown defaults to the first course', dash.cells.get(`${L.detSel},1`), 'Course A');
   check('detail block reserves a row for every week of the longest course', L.detLast - L.detFirst + 1, 4);
   check('blocks do not overlap and run top to bottom',
-    [L.kpiVal < L.sumTitle, L.total < L.chartTop, L.chartTop + 18 <= L.matTitle, L.matLast < L.detTitle, L.detLast < L.weekTitle].every(Boolean), true);
+    [L.kpiVal < L.sumTitle, L.total < L.matTitle, L.matLast < L.detTitle, L.detLast < L.weekTitle].every(Boolean), true);
   // simulate the detail query on the engine rows: newest planned date first, only the picked course
   const eng = []; for (let i = 0; i < 6; i++) eng.push({ course: val(L.weekFirst + i, 1), week: val(L.weekFirst + i, 2), date: val(L.weekFirst + i, 3) });
   const picked = eng.filter((x) => x.course === 'Course A').sort((a, b) => b.date - a.date).map((x) => x.week);
   check('detail order for Course A = newest week first', picked.join(), 'Week 4,Week 3,Week 2,Week 1');
   check('data table keeps every course block contiguous', eng.map((x) => x.course).join(), 'Course A,Course A,Course A,Course A,Course B,Course B');
+}
+
+// ---------------- 3d. percentage audit: every percentage on the Dashboard must agree with its counts and with each other
+{
+  const near = (a, b) => (a === '' && b === '') || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-12);
+  const labelsRow = row(L.matHead, 5).slice(1);
+  let allOk = true; const sums = { A: [0, 0], B: [0, 0] };
+  for (let i = 0; i < 6; i++) {
+    const r = row(L.weekFirst + i, 9), [course, week, , planned, del, notDel, notYet, pct] = r;
+    const due = del + notDel;
+    if (!near(pct, due === 0 ? '' : del / due)) { allOk = false; console.log('week % wrong', r); }
+    if (planned !== del + notDel + notYet) { allOk = false; console.log('week counts do not add up', r); }
+    const mrow = course === 'Course A' ? L.matFirst : L.matFirst + 1;
+    const m = val(mrow, 2 + labelsRow.indexOf(week));
+    if (!near(m, pct)) { allOk = false; console.log('matrix differs from week table', course, week, m, pct); }
+    const k = course === 'Course A' ? 'A' : 'B'; sums[k][0] += del; sums[k][1] += notDel;
+  }
+  check('every week %: delivered / (delivered + not delivered); counts add up; matrix = week table', allOk, true);
+  [['A', L.sumFirst], ['B', L.sumFirst + 1]].forEach(([k, r]) => {
+    const [name, , , d, e, ep, g, gp] = row(r, 8);
+    check(`Course ${k}: summary delivered / not delivered equal the sum of its weeks`, [e, g].join(), sums[k].join());
+    check(`Course ${k}: topics planned = delivered + not delivered; % add up to 100%`, [d === e + g, near(ep + gp, 1), near(ep, e / d), near(gp, g / d)].join(), 'true,true,true,true');
+  });
+  const t = row(L.total, 8);
+  check('total row: sums and percentages', [t[3] === 11, near(t[5], t[4] / t[3]), near(t[7], t[6] / t[3]), near(t[5] + t[7], 1)].join(), 'true,true,true,true');
+  const kp = row(L.kpiVal, 6);
+  check('KPI tiles equal the total row', kp.join(), [2, t[3], t[4], t[5], t[6], t[7]].join());
 }
 
 // ---------------- 5. live edits: marking a topic updates everything immediately

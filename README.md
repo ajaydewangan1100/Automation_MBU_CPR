@@ -183,13 +183,13 @@ Build it once: menu **CPR -> Build / refresh dashboard**. It reads only the cour
 It is rebuilt automatically after a `fetch` that adds new weeks or a new course tab (the CLI prints `Dashboard: refreshed`). Run the menu item yourself only if you added a tab by hand. If a tab called `Dashboard` already exists that this tool did not create, it is left alone and you are told to rename it. The only thing you ever pick on it is the course in the detail dropdown (kept across rebuilds).
 
 **What it shows (top to bottom)**
-1. **Tiles**: courses, topics due, delivered, delivered %, not delivered, not delivered %.
-2. **Course summary**, one row per course plus a total: weeks, topics due, delivered, delivered %, not delivered, not delivered %, health. A stacked chart below it.
-3. **Week matrix**: one row per course, one column per week. Each cell is the % of that week's due topics delivered: green = all, yellow = partly, red = nothing, blank = no such week / nothing due yet. A new week simply adds a column.
+1. **Tiles**: courses, topics planned so far, delivered, delivered %, not delivered, not delivered %.
+2. **Course summary**, one row per course plus a total: weeks, topics planned, delivered, delivered %, not delivered, not delivered %, health.
+3. **Week matrix**: one row per course, one column per week. Each cell is the % of that week's topics planned so far that are delivered (same basis as the week table): green = all, yellow = partly, red = nothing, blank = no such week / nothing due yet. A new week simply adds a column.
 4. **Course detail**: pick a course in the yellow dropdown and see its weeks, **newest first**, with planned date, delivered / not delivered, status and the reasons given.
 5. **Data table** (bottom): every week of every course, one shaded block per course. The views above read from it.
 
-**Definitions.** *Due* = planned date is today or earlier (topics `Not on portal` never count). *Delivered* = Status `Marked`. *Not delivered* = due and not marked, so delivered + not delivered = due; a class planned for today counts as not delivered until it is ticked. *Health*: `On track` = nothing undelivered, `Watch` = up to 10% of due topics undelivered, `Behind` = more than 10%.
+**Definitions.** *Topics planned* (in the summary and tiles) = topics whose planned date is today or earlier (topics `Not on portal` never count). *Delivered* = Status `Marked`. *Not delivered* = due and not marked, so delivered + not delivered = topics planned, and delivered % + not delivered % = 100%; a class planned for today counts as not delivered until it is ticked. *Health*: `On track` = nothing undelivered, `Watch` = up to 10% of due topics undelivered, `Behind` = more than 10%.
 
 Extra ideas that need no new tab: a pivot or `QUERY` over the course tabs grouped by **Reason** (which reason loses most classes). Group by **BatchID** (column H) to stay rename-proof.
 

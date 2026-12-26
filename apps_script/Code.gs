@@ -331,7 +331,7 @@ function dashSummaryRow_(tab, r, wk) {   // wk = absolute range of the data tabl
     '=' + q + '!$H$2',
     '=' + sp_('--(' + wk + '=$A' + r + ')'),
     '=COUNTIFS(' + k.C + ',"<>",' + k.B + ',"<="&TODAY(),' + k.E + ',"<>Not on portal")',
-    '=COUNTIFS(' + k.E + ',"Marked")',
+    '=COUNTIFS(' + k.C + ',"<>",' + k.E + ',"Marked",' + k.B + ',"<="&TODAY())',
     '=IF(D' + r + '=0,"",E' + r + '/D' + r + ')',
     '=COUNTIFS(' + k.C + ',"<>",' + k.E + ',"<>Marked",' + k.E + ',"<>Not on portal",' + k.B + ',"<="&TODAY())',
     '=IF(D' + r + '=0,"",G' + r + '/D' + r + ')',
@@ -349,27 +349,26 @@ function dashWeekRow_(tab, r) {
     null,   // week label (written as text by the caller)
     '=IF(D' + r + '=0,"",MINIFS(' + k.B + ',' + wkEq + '))',
     '=COUNTIFS(' + wkEq + ',' + k.C + ',"<>",' + k.E + ',"<>Not on portal")',
-    '=COUNTIFS(' + wkEq + ',' + k.E + ',"Marked")',
+    '=COUNTIFS(' + wkEq + ',' + k.C + ',"<>",' + k.E + ',"Marked",' + k.B + ',"<="&TODAY())',
     '=COUNTIFS(' + wkEq + ',' + k.C + ',"<>",' + k.E + ',"<>Marked",' + k.E + ',"<>Not on portal",' + k.B + ',"<="&TODAY())',
     '=D' + r + '-E' + r + '-F' + r,
-    '=IF(D' + r + '=0,"",E' + r + '/D' + r + ')',
+    '=IF(E' + r + '+F' + r + '=0,"",E' + r + '/(E' + r + '+F' + r + '))',
     '=IF(D' + r + '=0,"",IF(E' + r + '=D' + r + ',"Complete",IF(F' + r + '>0,"Not fully delivered",IF(C' + r + '>TODAY(),"Upcoming","In progress"))))',
     '=IF(F' + r + '=0,"",IFERROR(TEXTJOIN("; ",TRUE,UNIQUE(FILTER(' + k.I + ',' + notDone + ',' + k.I + '<>""))),""))',
   ];
 }
 const DATA_COLS = 10;
-const WEEK_HEADERS = ['Course', 'Week', 'Planned date', 'Topics planned', 'Delivered', 'Not delivered', 'Not due yet', 'Delivered %', 'Status',
+const WEEK_HEADERS = ['Course', 'Week', 'Planned date', 'Topics planned', 'Delivered', 'Not delivered', 'Not due yet', 'Delivered % (of topics planned so far)', 'Status',
                       'Reasons given (Reason column)'];
 
 // Pure layout calculation (unit-tested): where every block of the Dashboard goes (top to bottom).
-//   KPI tiles -> course summary -> chart -> week matrix (course x week) -> course detail (dropdown, newest week first) -> data table
+//   KPI tiles -> course summary -> week matrix (course x week) -> course detail (dropdown, newest week first) -> data table
 function dashLayout_(nCourses, nWeekRows, nDetailRows) {
   const kpiHead = 4, kpiVal = 5, sumTitle = 7, sumHead = 8, sumFirst = 9, sumLast = sumFirst + nCourses - 1, total = sumLast + 1;
-  const chartTop = total + 2;
-  const matTitle = chartTop + 18, matNote = matTitle + 1, matHead = matNote + 1, matFirst = matHead + 1, matLast = matFirst + nCourses - 1;
+  const matTitle = total + 3, matNote = matTitle + 1, matHead = matNote + 1, matFirst = matHead + 1, matLast = matFirst + nCourses - 1;
   const detTitle = matLast + 3, detSel = detTitle + 1, detHead = detSel + 1, detFirst = detHead + 1, detLast = detFirst + Math.max(1, nDetailRows) - 1;
   const weekTitle = detLast + 3, weekHead = weekTitle + 1, weekFirst = weekHead + 1, weekLast = weekFirst + nWeekRows - 1;
-  return { kpiHead: kpiHead, kpiVal: kpiVal, sumTitle: sumTitle, sumHead: sumHead, sumFirst: sumFirst, sumLast: sumLast, total: total, chartTop: chartTop,
+  return { kpiHead: kpiHead, kpiVal: kpiVal, sumTitle: sumTitle, sumHead: sumHead, sumFirst: sumFirst, sumLast: sumLast, total: total,
            matTitle: matTitle, matNote: matNote, matHead: matHead, matFirst: matFirst, matLast: matLast,
            detTitle: detTitle, detSel: detSel, detHead: detHead, detFirst: detFirst, detLast: detLast,
            weekTitle: weekTitle, weekHead: weekHead, weekFirst: weekFirst, weekLast: weekLast };
@@ -394,7 +393,7 @@ function weekLabels_(weeksPerCourse) {
 function dashMatrixCell_(tab, headRef) {
   const k = colRanges_(tab), wkEq = k.A + ',' + headRef;
   const due = 'COUNTIFS(' + wkEq + ',' + k.C + ',"<>",' + k.E + ',"<>Not on portal",' + k.B + ',"<="&TODAY())';
-  const del = 'COUNTIFS(' + wkEq + ',' + k.E + ',"Marked")';
+  const del = 'COUNTIFS(' + wkEq + ',' + k.C + ',"<>",' + k.E + ',"Marked",' + k.B + ',"<="&TODAY())';
   return '=IF(' + due + '=0,"",MIN(1,' + del + '/' + due + '))';
 }
 
@@ -452,15 +451,15 @@ function buildDashboard_(ss) {
 
   // ---- KPI tiles
   const T = L.total, kh = L.kpiHead, kv = L.kpiVal;
-  sh.getRange(kh, 1, 1, 6).setValues([['Courses', 'Topics due so far', 'Delivered', 'Delivered %', 'Not delivered', 'Not delivered %']]);
+  sh.getRange(kh, 1, 1, 6).setValues([['Courses', 'Topics planned so far', 'Delivered', 'Delivered %', 'Not delivered', 'Not delivered %']]);
   sh.getRange(kv, 1, 1, 6).setValues([['=ROWS(A' + L.sumFirst + ':A' + L.sumLast + ')', '=D' + T, '=E' + T, '=F' + T, '=G' + T, '=H' + T]]);
   sh.getRange(kh, 1, 1, 6).setFontWeight('bold').setFontColor('#666666');
   sh.getRange(kv, 1, 1, 6).setFontSize(20).setFontWeight('bold').setHorizontalAlignment('left');
   sh.getRange(kv, 4).setNumberFormat('0%'); sh.getRange(kv, 6).setNumberFormat('0%');
 
   // ---- course summary
-  sh.getRange(L.sumTitle, 1).setValue('Course summary (topics whose planned date has been reached)').setFontWeight('bold').setFontSize(13);
-  const sumHeaders = ['Course', 'BatchID', 'Weeks', 'Topics due', 'Delivered', 'Delivered %', 'Not delivered', 'Not delivered %', 'Health'];
+  sh.getRange(L.sumTitle, 1).setValue('Course summary (topics whose planned date is today or earlier)').setFontWeight('bold').setFontSize(13);
+  const sumHeaders = ['Course', 'BatchID', 'Weeks', 'Topics planned', 'Delivered', 'Delivered %', 'Not delivered', 'Not delivered %', 'Health'];
   sh.getRange(L.sumHead, 1, 1, sumHeaders.length).setValues([sumHeaders]);
   const sumRows = tabs.map(function (t, i) { return dashSummaryRow_(t.getName(), L.sumFirst + i, wkRange); });
   sh.getRange(L.sumFirst, 1, sumRows.length, sumHeaders.length).setValues(sumRows);
@@ -549,17 +548,6 @@ function buildDashboard_(ss) {
   // ---- widths
   [260, 90, 100, 90, 90, 110, 110, 110, 120, 360].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
   sh.setFrozenRows(2);
-
-  // ---- chart (cosmetic: a failure here must not stop the dashboard)
-  try {
-    const chart = sh.newChart().asColumnChart().setStacked().setNumHeaders(1)
-      .addRange(sh.getRange(L.sumHead, 1, tabs.length + 1, 1))
-      .addRange(sh.getRange(L.sumHead, 5, tabs.length + 1, 1))
-      .addRange(sh.getRange(L.sumHead, 7, tabs.length + 1, 1))
-      .setPosition(L.chartTop, 1, 0, 0)
-      .setOption('title', 'Delivered vs not delivered, per course').setOption('width', 760).setOption('height', 320).build();
-    sh.insertChart(chart);
-  } catch (err) { console.log('chart skipped: ' + err); }
 
   return 'Dashboard built: ' + tabs.length + ' course(s), ' + labels.length + ' week column(s), ' + weekRows.length + ' week row(s).';
 }

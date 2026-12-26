@@ -102,9 +102,9 @@ function unit() {
     return [g.ss.getSheets().length, tab(g.ss, 'Renamed').length];
   })(), [4, 2]);
   const lay = g.run('dashLayout_')(2, 6, 4);
-  eq('dashboard layout is consistent', [lay.kpiVal, lay.sumFirst, lay.sumLast, lay.total, lay.weekFirst, lay.weekLast], [5, 9, 10, 11, 49, 54]);
+  eq('dashboard layout is consistent', [lay.kpiVal, lay.sumFirst, lay.sumLast, lay.total, lay.weekFirst, lay.weekLast], [5, 9, 10, 11, 32, 37]);
   eq('dashboard blocks top to bottom: matrix, detail, data table', [lay.matHead, lay.matFirst, lay.matLast, lay.detSel, lay.detFirst, lay.detLast, lay.weekTitle],
-     [33, 34, 35, 39, 41, 44, 47]);
+     [16, 17, 18, 22, 24, 27, 30]);
   { // ---- run from the sheet menu (GitHub Actions): token handling, scope per person, confirmation, error messages
     const h = loadCode('tok'); const sb = h.sandbox;
     h.run("Object.assign(FACULTY, { '82': ['A@x.com'], '83': ['b@x.com', 'a@x.com'] })");
