@@ -114,6 +114,30 @@ Notes:
 
 ---
 
+## Run it from the sheet (GitHub Actions, free) - for you and every faculty
+
+Instead of running commands on a computer, the sheet menu starts the tool on GitHub's free servers. Nobody except you ever sees the portal password: it is stored once as a GitHub secret.
+
+**What the menu does** (CPR menu in the sheet)
+- **Fetch topics from portal**: portal -> sheet (same as `node pwtopics.js fetch`).
+- **Mark ticked topics on portal**: ticked rows -> portal (same as `mark --apply`), after a confirmation.
+- **Check last run**: running / finished OK / failed.
+A faculty who is listed in `FACULTY` only runs their own course(s); you (not listed) run all courses. One run at a time; extra clicks wait in line.
+
+**One-time setup (you, about 10 minutes)**
+1. GitHub repo -> **Settings -> Secrets and variables -> Actions -> New repository secret**, add four secrets: `PW_EMAIL`, `PW_PASSWORD`, `SHEET_WEBHOOK`, `SHEET_TOKEN` (same values as your `.env`).
+2. GitHub -> your profile **Settings -> Developer settings -> Fine-grained tokens -> Generate**: repository access = **only this repo**, permission **Actions: Read and write**. Copy the token (it expires; set a reminder).
+3. In `Code.gs` check `GH_OWNER`, `GH_REPO` (and keep your `TOKEN`, `FACULTY`), paste it into Apps Script, **Deploy -> Manage deployments -> New version**.
+4. Reload the sheet, menu **CPR -> Setup: save GitHub token (owner only)**, paste the token. It is kept in the script's properties, not in the sheet or the code.
+5. Tell faculty to reload the sheet. The first time they click a menu item Google asks them to allow the script (it now calls GitHub): Advanced -> Go to project -> Allow.
+
+**Free limits.** A run takes about 2 minutes; private repos get 2,000 free minutes per month (roughly 900 runs).
+
+**Good to know**
+- Anyone with edit access to the sheet can open Apps Script and read the saved GitHub token. It can only start runs of this one workflow, so the worst case is extra runs; the portal password is never in the sheet. Delete the token on GitHub if you ever want to cut access.
+- The first run on GitHub logs into the portal from a GitHub server. If the portal refuses that, the run fails; check the log under the repo's Actions tab and tell me.
+- You can also start a run yourself: repo -> Actions -> CPR -> Run workflow.
+
 ## Weekly routine
 
 | Step | Who | What |
@@ -206,6 +230,7 @@ They can **not** prove how Google itself renders or enforces things (colours, pr
 | File | Purpose |
 |---|---|
 | `pwtopics.js` | The tool (login, fetch, mark) |
+| `.github/workflows/cpr.yml`, `scripts/run.sh` | Cloud runner started from the sheet menu |
 | `apps_script/Code.gs` | Receiver pasted into the Google Sheet's Apps Script: tabs, sync, permissions menu |
 | `test/` | Self-tests (`npm test`) |
 | `.env.example` | Template for your private `.env` |

@@ -1,0 +1,55 @@
+# Runs the CPR tool in the cloud. Started from the Google Sheet menu (CPR > Fetch / Mark), or by hand: Actions > CPR > Run workflow.
+# Needs these repository secrets: PW_EMAIL, PW_PASSWORD, SHEET_WEBHOOK, SHEET_TOKEN.
+name: CPR
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'fetch = portal -> sheet, mark = ticked topics in the sheet -> portal'
+        required: true
+        default: fetch
+        type: choice
+        options: [fetch, mark]
+      batch:
+        description: 'Only these BatchIDs, comma separated (empty = all courses)'
+        required: false
+        default: ''
+        type: string
+
+# one run at a time, so two people clicking together can never mark twice at the same moment
+concurrency:
+  group: cpr
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        run: npm install --omit=dev --no-audit --no-fund
+      - name: Cache browser
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package.json') }}
+      - name: Install browser
+        run: npx playwright install --with-deps chromium
+      - name: Run
+        env:
+          PW_EMAIL: ${{ secrets.PW_EMAIL }}
+          PW_PASSWORD: ${{ secrets.PW_PASSWORD }}
+          SHEET_WEBHOOK: ${{ secrets.SHEET_WEBHOOK }}
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+          ACTION: ${{ inputs.action }}
+          BATCHES: ${{ inputs.batch }}
+        run: bash scripts/run.sh

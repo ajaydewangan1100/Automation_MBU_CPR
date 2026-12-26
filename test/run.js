@@ -105,6 +105,46 @@ function unit() {
   eq('dashboard layout is consistent', [lay.kpiVal, lay.sumFirst, lay.sumLast, lay.total, lay.weekFirst, lay.weekLast], [5, 9, 10, 11, 49, 54]);
   eq('dashboard blocks top to bottom: matrix, detail, data table', [lay.matHead, lay.matFirst, lay.matLast, lay.detSel, lay.detFirst, lay.detLast, lay.weekTitle],
      [33, 34, 35, 39, 41, 44, 47]);
+  { // ---- run from the sheet menu (GitHub Actions): token handling, scope per person, confirmation, error messages
+    const h = loadCode('tok'); const sb = h.sandbox;
+    h.run("Object.assign(FACULTY, { '82': ['A@x.com'], '83': ['b@x.com', 'a@x.com'] })");
+    h.ss.getOwner = () => ({ getEmail: () => 'owner@test' });
+    eq('scope: a faculty may run only the courses that list them (case-insensitive)', [h.run("batchesFor_('a@X.com')"), h.run("batchesFor_('b@x.com')"), h.run("batchesFor_('nobody@x.com')"), h.run("batchesFor_('')")], [['82', '83'], ['83'], [], []]);
+    eq('dispatch body', h.run("ghDispatchBody_('mark', ['82','83'])"), { ref: 'main', inputs: { action: 'mark', batch: '82,83' } });
+    check('dispatch body refuses unknown actions', (() => { try { h.run("ghDispatchBody_('rm', [])"); return false; } catch (e) { return true; } })());
+    sb.__me = 'a@x.com'; h.run('fetchFromPortal')();
+    check('no token saved: nothing is sent, the person is told', sb.__fetches.length === 0 && /token is not saved/.test(sb.__alerts[sb.__alerts.length - 1]), sb.__alerts.join('//'));
+    sb.__promptText = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'; sb.__me = 'a@x.com'; h.run('saveGithubToken')();
+    check('only the owner can save the token', !sb.__props.has('GH_TOKEN') && /Only the sheet owner/.test(sb.__alerts[sb.__alerts.length - 1]));
+    sb.__me = 'owner@test'; sb.__promptText = 'not a token!'; h.run('saveGithubToken')();
+    check('rubbish is not saved as a token', !sb.__props.has('GH_TOKEN'));
+    sb.__promptText = 'github_pat_11ABCDEFG0abcdefghijklmnopqrstuvwxyz'; h.run('saveGithubToken')();
+    check('owner saves a real-looking token', sb.__props.get('GH_TOKEN') === 'github_pat_11ABCDEFG0abcdefghijklmnopqrstuvwxyz');
+    sb.__me = 'a@x.com'; sb.__alerts.length = 0; h.run('fetchFromPortal')();
+    const f1 = sb.__fetches[0];
+    check('fetch: one POST to the workflow dispatch endpoint', sb.__fetches.length === 1 && f1.url === 'https://api.github.com/repos/ajaydewangan1100/Automation_MBU_CPR/actions/workflows/cpr.yml/dispatches' && f1.opts.method === 'post', JSON.stringify(f1));
+    eq('fetch: body scoped to this faculty\'s courses', JSON.parse(f1.opts.payload), { ref: 'main', inputs: { action: 'fetch', batch: '82,83' } });
+    check('fetch: token sent as Bearer header, API version set', f1.opts.headers.Authorization === 'Bearer github_pat_11ABCDEFG0abcdefghijklmnopqrstuvwxyz' && f1.opts.headers['X-GitHub-Api-Version'] === '2022-11-28');
+    check('confirmation shown first, then "Started"', /batch 82, 83/.test(sb.__alerts[0]) && /Started/.test(sb.__alerts[1]), sb.__alerts.join('//'));
+    check('who started it is remembered', JSON.parse(sb.__props.get('LAST_TRIGGER')).by === 'a@x.com');
+    sb.__fetches.length = 0; sb.__answer = 'NO'; h.run('markOnPortal')();
+    check('answering No sends nothing', sb.__fetches.length === 0);
+    sb.__answer = 'YES'; sb.__me = 'owner@test'; sb.__alerts.length = 0; h.run('markOnPortal')();
+    eq('mark by the owner: all courses, action mark', JSON.parse(sb.__fetches[0].opts.payload).inputs, { action: 'mark', batch: '' });
+    check('mark warns before it ticks on the portal', /ALL courses/.test(sb.__alerts[0]) && /cannot be undone/.test(sb.__alerts[0]));
+    [[401, /rejected the token/], [403, /Actions: Read and write/], [404, /cannot find the repository/], [422, /refused/], [500, /error 500/]].forEach(([code, re]) => {
+      sb.__ghReply = () => ({ code }); sb.__alerts.length = 0; h.run('fetchFromPortal')();
+      check('GitHub ' + code + ' explained in plain words', re.test(sb.__alerts[sb.__alerts.length - 1]), sb.__alerts.join('//'));
+    });
+    const run = (o) => Object.assign({ status: 'completed', conclusion: 'success', created_at: '2026-12-26T06:00:00Z' }, o);
+    sb.__ghReply = () => ({ code: 200, text: JSON.stringify({ workflow_runs: [run()] }) });
+    sb.__alerts.length = 0; h.run('checkLastRun')();
+    check('last run: finished OK + who started it', /finished OK/.test(sb.__alerts[0]) && /by owner@test/.test(sb.__alerts[0]), sb.__alerts.join('//'));
+    eq('describe: states', [run({ status: 'in_progress', conclusion: null }), run({ status: 'queued', conclusion: null }), run({ conclusion: 'failure' }), run({ conclusion: 'cancelled' }), null].map((r) => h.run('describeRun_')(r).replace(/\(FMT\(.*?\)\)/, '(T)')),
+       ['Last run (T): running now.', 'Last run (T): waiting to start.', 'Last run (T): FAILED (the owner can open the log on GitHub).', 'Last run (T): was cancelled.', 'No run found yet.']);
+    sb.__ghReply = () => ({ code: 200, text: '{"workflow_runs":[]}' }); sb.__alerts.length = 0; h.run('checkLastRun')();
+    check('last run: none yet', /No run found yet/.test(sb.__alerts[0]));
+  }
   eq('legacy 8-column header still recognised', g.run('isCourseSheet_')(g.ss.getSheetByName('Renamed')), true);
   eq('bad token rejected', g.call({ token: 'nope', action: 'read' }), { ok: false, error: 'forbidden' });
   eq('unknown action rejected', g.call({ token: 'tok', action: 'zzz' }).ok, false);

@@ -96,7 +96,9 @@ function loadCode(token = 'tok') {
     console,
     SpreadsheetApp: {
       getActiveSpreadsheet: () => ss,
-      getUi: () => nop({ ButtonSet: { OK: 'OK' }, alert() { sandbox.__alerts.push([...arguments].join(' | ')); } }),
+      getUi: () => nop({ ButtonSet: { OK: 'OK', YES_NO: 'YES_NO', OK_CANCEL: 'OK_CANCEL' }, Button: { YES: 'YES', NO: 'NO', OK: 'OK', CANCEL: 'CANCEL' },
+        alert() { sandbox.__alerts.push([...arguments].join(' | ')); return sandbox.__answer; },
+        prompt() { sandbox.__alerts.push([...arguments].join(' | ')); return { getSelectedButton: () => sandbox.__promptButton, getResponseText: () => sandbox.__promptText }; } }),
       newDataValidation: () => nop({ requireCheckbox() { return this; }, build: () => ({ checkbox: true }) }),
       newConditionalFormatRule: () => nop({ build: () => ({}) }),
       ProtectionType: { RANGE: 'RANGE', SHEET: 'SHEET' },
@@ -106,8 +108,11 @@ function loadCode(token = 'tok') {
       createTextOutput: (s) => ({ getContent: () => s, setMimeType() { return this; } }),
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@test' }) },
-    Utilities: {   // only the one call Code.gs uses; ignores the zone (the test machine's zone is used)
+    Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@test' }), getActiveUser: () => ({ getEmail: () => sandbox.__me }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (sandbox.__props.has(k) ? sandbox.__props.get(k) : null), setProperty: (k, v) => { sandbox.__props.set(k, v); } }) },
+    UrlFetchApp: { fetch(url, opts) { sandbox.__fetches.push({ url, opts }); const r = sandbox.__ghReply(url, opts); return { getResponseCode: () => r.code, getContentText: () => r.text || '' }; } },
+    Utilities: {   // only the calls Code.gs uses; ignores the zone (the test machine's zone is used)
+      formatDate: (d, tz, fmt) => 'FMT(' + new Date(d).toISOString() + ')',
       parseDate(str, tz, fmt) {
         if (fmt !== 'yyyy-MM-dd HH:mm' || !tz) throw new Error('unexpected parseDate use');
         const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(str);
@@ -115,7 +120,7 @@ function loadCode(token = 'tok') {
         return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
       },
     },
-    __alerts: [],
+    __alerts: [], __answer: 'YES', __me: 'owner@test', __promptButton: 'OK', __promptText: '', __props: new Map(), __fetches: [], __ghReply: () => ({ code: 204 }),
   };
   const ctx = vm.createContext(sandbox);
   const code = fs.readFileSync(path.join(__dirname, '..', 'apps_script', 'Code.gs'), 'utf8')

@@ -573,9 +573,124 @@ function buildDashboard() {
 // ------------------------------------------------------------------ per-course permissions (sheet menu)
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('CPR')
+    .addItem('Fetch topics from portal', 'fetchFromPortal')
+    .addItem('Mark ticked topics on portal', 'markOnPortal')
+    .addItem('Check last run', 'checkLastRun')
+    .addSeparator()
     .addItem('Build / refresh dashboard', 'buildDashboard')
     .addItem('Apply course permissions', 'applyProtections')
+    .addSeparator()
+    .addItem('Setup: save GitHub token (owner only)', 'saveGithubToken')
     .addToUi();
+}
+
+// ------------------------------------------------------------------ run the tool from the sheet (GitHub Actions)
+// The menu asks GitHub to run the workflow .github/workflows/cpr.yml of your repo. The portal login lives only in the
+// repo's secrets, never in this sheet. The GitHub token is saved once by the owner (CPR > Setup) in the script's properties.
+const GH_OWNER = 'ajaydewangan1100';
+const GH_REPO = 'Automation_MBU_CPR';
+const GH_WORKFLOW = 'cpr.yml';
+const GH_REF = 'main';
+
+// BatchIDs a person may run for: the courses that list their email in FACULTY; everything when unknown / not listed (owner)
+function batchesFor_(email) {
+  const e = String(email || '').trim().toLowerCase();
+  if (!e) return [];
+  const own = Object.keys(FACULTY).filter(function (id) {
+    return (FACULTY[id] || []).some(function (m) { return String(m).trim().toLowerCase() === e; });
+  });
+  return own;
+}
+
+function ghDispatchBody_(action, batches) {
+  if (action !== 'fetch' && action !== 'mark') throw new Error('unknown action ' + action);
+  return { ref: GH_REF, inputs: { action: action, batch: (batches || []).join(',') } };
+}
+
+function ghUrl_(path) { return 'https://api.github.com/repos/' + GH_OWNER + '/' + GH_REPO + path; }
+
+function ghCall_(method, path, body) {
+  const token = PropertiesService.getScriptProperties().getProperty('GH_TOKEN');
+  if (!token) throw new Error('GitHub token is not saved yet. The sheet owner must run CPR > Setup: save GitHub token.');
+  const opts = { method: method, muteHttpExceptions: true,
+                 headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } };
+  if (body) { opts.contentType = 'application/json'; opts.payload = JSON.stringify(body); }
+  const res = UrlFetchApp.fetch(ghUrl_(path), opts);
+  return { code: res.getResponseCode(), text: res.getContentText() };
+}
+
+function ghExplain_(code) {
+  if (code === 401) return 'GitHub rejected the token (expired or wrong). The owner must create a new one and run CPR > Setup: save GitHub token.';
+  if (code === 403) return 'The GitHub token is not allowed to do this. It needs "Actions: Read and write" on the repository.';
+  if (code === 404) return 'GitHub cannot find the repository or the workflow file (.github/workflows/' + GH_WORKFLOW + '), or the token has no access to it.';
+  if (code === 422) return 'GitHub refused the request (the workflow file may be missing on branch ' + GH_REF + ').';
+  return 'GitHub answered with error ' + code + '.';
+}
+
+function say_(title, msg) {
+  try { SpreadsheetApp.getUi().alert(title, msg, SpreadsheetApp.getUi().ButtonSet.OK); } catch (err) { console.log(title + ': ' + msg); }
+  return msg;
+}
+
+function activeEmail_() { try { return String(Session.getActiveUser().getEmail() || ''); } catch (err) { return ''; } }
+
+function triggerRun_(action) {
+  const email = activeEmail_();
+  const batches = batchesFor_(email);
+  const scope = batches.length ? 'your course(s) (batch ' + batches.join(', ') + ')' : 'ALL courses';
+  const what = action === 'mark'
+    ? 'This ticks, on the portal, every topic marked Covered for ' + scope + ' that is not marked there yet. It cannot be undone from here.\n\nContinue?'
+    : 'This reads the latest topics and marks from the portal into this sheet for ' + scope + '.\n\nContinue?';
+  const ui = SpreadsheetApp.getUi();
+  if (ui.alert(action === 'mark' ? 'Mark ticked topics on the portal' : 'Fetch topics from the portal', what, ui.ButtonSet.YES_NO) !== ui.Button.YES) return 'cancelled';
+  let res;
+  try { res = ghCall_('post', '/actions/workflows/' + GH_WORKFLOW + '/dispatches', ghDispatchBody_(action, batches)); }
+  catch (err) { return say_('Could not start', String(err && err.message ? err.message : err)); }
+  if (res.code !== 204) return say_('Could not start', ghExplain_(res.code));
+  PropertiesService.getScriptProperties().setProperty('LAST_TRIGGER',
+    JSON.stringify({ at: new Date().getTime(), by: email || 'unknown', action: action, scope: batches.join(',') || 'all' }));
+  return say_('Started', (action === 'mark' ? 'Marking' : 'Fetching') + ' started for ' + scope + '. It takes about 2 minutes. ' +
+    'Reload the sheet afterwards (Status shows Marked). Use CPR > Check last run to see if it finished.');
+}
+
+function fetchFromPortal() { return triggerRun_('fetch'); }
+function markOnPortal() { return triggerRun_('mark'); }
+
+function describeRun_(run, tz) {
+  if (!run) return 'No run found yet.';
+  const when = run.created_at ? Utilities.formatDate(new Date(run.created_at), tz || 'UTC', 'dd MMM yyyy, hh:mm a') : '';
+  let state;
+  if (run.status !== 'completed') state = run.status === 'queued' ? 'waiting to start' : 'running now';
+  else if (run.conclusion === 'success') state = 'finished OK';
+  else if (run.conclusion === 'cancelled') state = 'was cancelled';
+  else state = 'FAILED (the owner can open the log on GitHub)';
+  return 'Last run (' + when + '): ' + state + '.';
+}
+
+function checkLastRun() {
+  let res;
+  try { res = ghCall_('get', '/actions/workflows/' + GH_WORKFLOW + '/runs?per_page=1&event=workflow_dispatch'); }
+  catch (err) { return say_('Last run', String(err && err.message ? err.message : err)); }
+  if (res.code !== 200) return say_('Last run', ghExplain_(res.code));
+  const runs = JSON.parse(res.text).workflow_runs || [];
+  let msg = describeRun_(runs[0], SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone());
+  const last = PropertiesService.getScriptProperties().getProperty('LAST_TRIGGER');
+  if (last) { try { const t = JSON.parse(last); msg += '\nStarted from this sheet by ' + t.by + ' (' + t.action + ', ' + t.scope + ').'; } catch (err) { /* ignore */ } }
+  return say_('Last run', msg);
+}
+
+// owner only: saves the GitHub token in the script's properties (not in the code, not in the sheet)
+function saveGithubToken() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const owner = ss.getOwner && ss.getOwner(), me = activeEmail_();
+  if (owner && me && String(owner.getEmail()).toLowerCase() !== me.toLowerCase()) return say_('Owner only', 'Only the sheet owner can save the GitHub token.');
+  const ui = SpreadsheetApp.getUi();
+  const r = ui.prompt('GitHub token', 'Paste the fine-grained token (Actions: Read and write on the repo ' + GH_OWNER + '/' + GH_REPO + '):', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return 'cancelled';
+  const t = String(r.getResponseText() || '').trim();
+  if (!/^[A-Za-z0-9_\-]{20,}$/.test(t)) return say_('Not saved', 'That does not look like a GitHub token.');
+  PropertiesService.getScriptProperties().setProperty('GH_TOKEN', t);
+  return say_('Saved', 'The GitHub token is saved. Faculty can now use CPR > Fetch / Mark.');
 }
 
 function lockRange_(range, emails, description) {
